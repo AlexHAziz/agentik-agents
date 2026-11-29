@@ -18,7 +18,8 @@ Usage: bounded [--lock FILE] [--wall S] [--load N] -- cmd...
               to decide. Taken after the lock. The idle share is read only above the
               load line, over one second; above the floor one stderr line says the load
               is not confirmed. A read never outlasts the wait or the wall, and its time
-              comes out of the poll's sleep.
+              comes out of the poll's sleep. Inside a gate job (CLAUDE_SESSION_GATE_JOB
+              not empty) the rule is skipped, and one stderr line says so.
 
 The lifeline (ADV10-1): bounded spawns a guardian (`python -B bounded --guard FD RFD -- cmd`)
 in a new session, holding the read end of a pipe and the lock. The guardian runs cmd in cmd's
@@ -67,6 +68,7 @@ READER = {"child": None}  # the idle reader's `top` while a read is in flight
 PERCENT = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 TOP_SHARE = re.compile(r"([0-9]+(?:\.[0-9]+)?)% ([a-z]+)")  # `72.25% idle`
 COUNT = re.compile(r"[0-9]+")
+JOB_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")  # a gate job's id, as the skip's line names it
 
 
 class Usage(Exception):
@@ -507,7 +509,11 @@ def main(argv):
     try:
         if opts["lock"]:
             lockfd = take_lock(opts["lock"])
-        if opts["load"] is not None:
+        job = os.environ.get("CLAUDE_SESSION_GATE_JOB", "")
+        if opts["load"] is not None and job:  # the gate admitted this job on its own budget
+            sys.stderr.write("bounded: load rule skipped: gate job%s\n"
+                             % (" " + job if JOB_ID.fullmatch(job) else ""))
+        elif opts["load"] is not None:
             wait_for_load(opts["load"], deadline)
         if deadline is not None and time.monotonic() >= deadline:
             raise Refused("bounded: wall of %g s spent before the command ran" % opts["wall"],
