@@ -207,7 +207,7 @@ TEXTS = {
     "gates.note": "note: {config} is not a line of {gates}; listing it guards against a casual edit.",
     # the fan-out's progress, on stderr
     "reserved": "fan-out {fanout}: {budget_usd_text} reserved; today {day_sum_usd_text} before it",
-    "done": "fan-out {fanout}: {ok} ok, {failed} failed, {spent_usd_text} of {budget_usd_text} spent",
+    "done": "fan-out {fanout}: {ok} ok, {failed} failed, {spent_usd_text} of {budget_usd_text} spent{exclude_text}",
     "ask": "Run it? [y/N] ",
 }
 
@@ -219,6 +219,8 @@ def _texts(fields):
             out[k + "_text"] = cents(fields[k])
     if "why" in fields:
         out["why_text"] = WALL_DIR.get(fields["why"], fields["why"])
+    out["exclude_text"] = {"added": ", added .claude/worktrees/ to .git/info/exclude", "failed":
+                           ", .claude/worktrees/ not added to .git/info/exclude"}.get(fields.get("exclude"), "")
     return out
 
 

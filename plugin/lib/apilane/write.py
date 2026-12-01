@@ -55,7 +55,8 @@ def _git():
 
 def G(path, *args):
     """The argv of one of the lane's gits at `path`."""
-    return [_git()] + list(G_FLAGS) + ["-C", path] + list(args)
+    flags = G_FLAGS[:4] if args[:1] == ("check-ignore",) else G_FLAGS   # no pathspec magic there
+    return [_git()] + list(flags) + ["-C", path] + list(args)
 
 
 def _env():
@@ -143,6 +144,24 @@ def plan(job, lane, roots):
             "from_sha": from_sha}
 
 
+def _exclude(repo, rel):
+    """None where git ignores the lane's worktree already, else `added` or `failed` (al9e)."""
+    if git(repo, "check-ignore", "-q", rel)[0] == 0:
+        return None
+    rc, out, _err = git(repo, "rev-parse", "--git-common-dir")
+    if rc != 0 or not out.strip():
+        return "failed"
+    path = os.path.join(repo, os.fsdecode(out.strip()), "info", "exclude")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a+b") as fh:
+            fh.seek(0)
+            fh.write(b"\n" * (fh.read()[-1:] not in (b"", b"\n")) + b".claude/worktrees/\n")
+    except OSError:
+        return "failed"
+    return "added"
+
+
 def make(w, check_dirs=None, home=None):
     """The worktree step, after the reservation (B6): None when made, else its reason."""
     rc, _out, err = git(w["repo"], "worktree", "add", w["worktree"], "-b", w["branch"], w["from"])
@@ -154,6 +173,7 @@ def make(w, check_dirs=None, home=None):
         mode = 0
     if not stat.S_ISREG(mode):
         return "worktree:.git is not a regular file"
+    w["exclude"] = _exclude(w["repo"], os.path.relpath(w["worktree"], w["repo"]))
     if check_dirs is not None:
         try:
             check_dirs([w["worktree"]], home=home)

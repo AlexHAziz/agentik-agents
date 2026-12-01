@@ -539,7 +539,7 @@ class CommitTest(World):
                  {k: v for k, v in self.tree_of(self.repo).items() if not k.startswith(".claude")},
                  self.tree_of(other))
         self.assertEqual(after[1:], before[1:])
-        self.assertEqual(after[0], "?? .claude/")      # the worktree's own folder, nothing else
+        self.assertEqual(after[0], "")      # al9e: the lane excludes its worktrees' folder
         self.assertTrue(os.path.isdir(tree))
         self.assertEqual(self.git("for-each-ref", "refs/remotes"), "")
         rec = self.run_json()
@@ -612,6 +612,22 @@ class CommitTest(World):
                                                                     "shards_failed": 0}},
                  False, 1, out, lambda s: None)
         self.assertIn("branch w1 at", out.getvalue())
+
+
+class ExcludeTest(World):   # al9e: the lane keeps its worktree out of the checkout's status
+    def test_failed_added_once_and_kept(self):
+        ex = put(os.path.join(self.repo, ".git/info/exclude"), "# made-up")
+        for fid, said in (("w0", "/ not added to .git/info/exclude"), ("w1", ", added .claude/"
+                          "worktrees/ to .git/info/exclude"), ("w2", " spent")):   # w0: D3
+            with mock.patch.object(W, "git", lambda p, *a, g=W.git: (1, b"", "") if fid == "w0"
+                                   and "--git-common-dir" in a else g(p, *a)):
+                self.assertEqual(self.fan(self.job(id=fid)).shards[0].state, "empty")
+            self.assertTrue(M.say("done", **self.events[-1][1]).endswith(said), self.events[-1])
+        self.assertEqual((self.git("status", "--porcelain"), read_bytes(ex)),
+                         ("", b"# made-up\n.claude/worktrees/\n"))
+        put(os.path.join(self.repo, ".gitignore"), ".claude/worktrees/\n")
+        put(ex, "# made-up\n")
+        self.assertEqual((self.worktree(id="w3")["exclude"], read_bytes(ex)), (None, b"# made-up\n"))
 
 
 class LiteralTest(World):
