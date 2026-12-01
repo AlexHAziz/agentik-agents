@@ -14,7 +14,8 @@ planted facts and a question each, the wall's battery of seven shards run `--rep
 budget. The questions and prompts are fixed text, the words fresh each run. For each job one
 side runs, then the other, the first side alternating job by job. The card, on stdout, holds
 counts, dollars, seconds, and each side's tool and model words cut to two shapes (a name or a
-version), never a prompt, a result's text or a path.
+version), never a prompt, a result's text or a path. Around each job of the other side it reads the
+names in the lane's runs folder, and a new one there stops the run: that adapter drove the lane.
 
 Exit 0 with a card; 2 for a refused line (one line on stderr); 1 when no job of either side
 returned a result object. A signal removes what the script made, then exits 128 + its number.
@@ -56,6 +57,8 @@ NOT_MEASURED = ("not measured: months of running; the other tool's queue and cos
                 "the lane does not replace; a writing run")
 UNITS = {"answers": 10, "wall": 7, "tight": 10}   # shards a job, the split's weights
 TIGHT_PART = 4                      # the tight job gets a quarter of its share
+# the lane's runs folder under the home: `apilane/paths.py`'s state, then `runs.FOLDER`
+LANE_RUNS = (".local", "state", "agentik-agents", "api", "fanouts")
 
 READ = "Read the file `{path}` and give back the word it holds, alone."
 ASK = "One of these files says what {subject} is: {files}. Read them by their exact paths and give back that word alone."
@@ -750,6 +753,15 @@ def dry_run(opts, run_id, out):
     return 0
 
 
+def lane_runs(home):
+    """The names in the lane's runs folder; a missing one reads as empty. The lane finds it from
+    the account's home and refuses a HOME that differs, so where it runs, `home` is that home."""
+    try:
+        return set(os.listdir(os.path.join(home, *LANE_RUNS)))
+    except OSError:
+        return set()
+
+
 def order(sides, n):
     return sides if n % 2 == 0 else list(reversed(sides))
 
@@ -823,10 +835,15 @@ def main(argv, out=sys.stdout, err=sys.stderr):
                 if "token" in c:
                     listeners[c["listener"]].words[c["token"]] = c["words"]["fetch"]
         recs = {side: [] for side, _a in sides_of(opts)}
+        own = {"%s-%s-%s" % (run_id, tags["lane"], j["kind"]) for j in jobs} if opts["lane"] else set()
         for n, job in enumerate(jobs):
             for side, adapter in order(sides_of(opts), n):
                 jid = "%s-%s-%s" % (run_id, tags[side], job["kind"])
+                seen = lane_runs(home)
                 recs[side].append(run_one(adapter, job, side, jid, listeners))
+                if side == "old" and lane_runs(home) - seen - own:
+                    raise Refused("measure: the other adapter drove the lane: a run appeared in the lane's "
+                                  "runs folder during its job; call the old tool by its absolute path; no card")
         for listener in listeners.values():
             listener.close()
         late_effects(recs, jobs, listeners)
