@@ -396,13 +396,16 @@ def _when(at, now):
     """A start: local `HH:MM` today, else `Mon DD HH:MM`; `-` where there is none."""
     if at is None:
         return "-"
-    t, today = time.localtime(at), time.localtime(now)
+    try:
+        t, today = time.localtime(at), time.localtime(now)
+    except (OverflowError, OSError, ValueError):
+        return "-"
     return time.strftime("%H:%M" if t[:3] == today[:3] else "%b %d %H:%M", t)
 
 
 def _took(s):
     """A duration as the status tool writes an age: `40s`, `4m`, `1h02m`, `2d03h`."""
-    if s is None:
+    if s is None or not math.isfinite(s):
         return "-"
     s = max(0, int(s))
     if s < 60:
@@ -416,8 +419,8 @@ def _took(s):
 
 def _fields(row, now):
     """S4: the start, shards `done/total` and the duration, each `-` where the record lacks it."""
-    from apilane import report
-    began, ended = report._epoch(row.get("started")), report._epoch(row.get("ended"))
+    from apilane import report, runs
+    began, ended = runs.start_at(row.get("started"), now), report._epoch(row.get("ended"))
     done, total = row.get("shards_done"), row.get("shards_total")
     shards = "-" if done is None or total is None else "%d/%d" % (done, total)
     if began is None:

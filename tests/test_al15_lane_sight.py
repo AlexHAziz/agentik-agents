@@ -14,7 +14,6 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -30,6 +29,8 @@ if LIB not in sys.path:
 from apilane import cli, ledger  # noqa: E402
 
 ON = "api:\n  enabled: true\n  max_day_usd: 100\n"
+# The pin's (71115ab) `status` text for LaneOffTest's fixture, written by the pin's own tool (F3).
+PIN_OFF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "al15-off-status.txt")
 PIN_KEYS = ["schema", "ok", "generated", "since_min", "agents"]
 
 
@@ -158,6 +159,15 @@ class LaneLineTest(Tool):
                          "api lane: 3 running (2 explore, 1 review) in 2 fan-outs · $15.74 of $100.00 today")
         self.assertEqual(sum(1 for line in lines if " api " in line), 3)
 
+    def test_control_type(self):
+        """F2: a type name passes through the table's own sanitising."""
+        self.alive = alive_of(100, 11)
+        self.live("s1", "fa", [("fa-01", 11, "re\x1b[2Jview\nFAKE ROW")])
+        lines = self.text().splitlines()
+        self.assertEqual(lines[0],
+                         "api lane: 1 running (1 re?[2Jview?FAKE ROW) in 1 fan-out · $15.74 of $100.00 today")
+        self.assertTrue(lines[1].startswith("id "), lines[1])
+
 
 class LaneOffTest(Tool):
     """S2: off, absent or faulted, the line is not printed and the table is the pin's."""
@@ -180,19 +190,11 @@ class LaneOffTest(Tool):
         return text
 
     def test_off(self):
-        self.assert_off()                       # no file: the defaults, off
+        with open(PIN_OFF, encoding="utf-8") as fh:
+            pin = fh.read()
+        self.assertEqual(self.assert_off(), pin)     # no file: the defaults, off
         self.config("api:\n  enabled: false\n")
-        text = self.assert_off()
-        base = merge_base()
-        if base is None:
-            self.skipTest("on main: no pin to compare")
-        pin = os.path.join(self.home, "pin")
-        os.mkdir(pin)
-        with open(os.path.join(pin, "claude-agents"), "wb") as fh:
-            fh.write(git("show", "%s:plugin/lib/claude-agents" % base))
-        old = load_tool(os.path.join(pin, "claude-agents"), "claude_agents_al15_pin")
-        old.api_rows = self.point(load_tool()).api_rows
-        self.assertEqual(self.capture(old, ["status"]), text)
+        self.assertEqual(self.assert_off(), pin)
 
     def test_faults(self):
         self.config("api:\n\tenabled: true\n")  # a tab: config.fault
@@ -227,19 +229,6 @@ class LaneJsonTest(Tool):
                                           "day_ceiling_usd": 100.0})
         strip = lambda rows: [dict(r, elapsed_s=None) for r in rows]
         self.assertEqual(strip(on["agents"]), strip(off["agents"]))
-
-
-def git(*argv):
-    return subprocess.run(["git", *argv], cwd=REPO, check=True, capture_output=True).stdout
-
-
-def merge_base():
-    try:
-        head = git("rev-parse", "HEAD").decode().strip()
-        base = git("merge-base", "HEAD", "main").decode().strip()
-    except subprocess.CalledProcessError:
-        return None
-    return None if base == head else base
 
 
 NOW = float(calendar.timegm((2026, 11, 30, 15, 0, 0)))
@@ -291,8 +280,10 @@ class ListTest(Home):
         d = os.path.join(self.roots.state, "fanouts", fid)
         rec = {"schema": "agentik.fanout.start/1", "id": fid, "pid": pid, "pid_started": "t",
                "session": "s-abc", "tag": None, "budget_usd": 2.0}
-        if at:
+        if at is True:
             rec["at"] = stamp(start)
+        elif at is not False:
+            rec["at"] = at                      # a raw value, as a record may hold one
         self.write(os.path.join(d, "start.json"), rec)
         if end is not None:
             shards = [{"label": "a", "type": "explore", "state": "ok"},
@@ -334,6 +325,45 @@ class ListTest(Home):
         self.assertEqual(rows["bb-new"]["started"], stamp(now - 3600))
         self.assertEqual(rows["bb-new"]["ended"], stamp(now - 3600 + 240))
         self.assertIsNone(rows["dd-none"]["started"])
+
+    BAD = [1e20, -1e18, float("nan"), float("inf"), float("-inf")]
+
+    def test_bad_starts(self):
+        """F1: a start `localtime` cannot take, or no finite number, reads `-` and never raises."""
+        for at in self.BAD:
+            line = cli.status_line(row(started=at, ended="2026-11-30T14:00:00Z",
+                                       shards_done=1, shards_total=1), now=NOW)
+            self.assertEqual(line, "rv-auth ended  -  1/1  -  $0.41 of $2.00  session -  tag -", at)
+        line = cli.status_line(row(started="2026-11-30T14:00:00Z", ended=float("nan")), now=NOW)
+        self.assertEqual(line, "rv-auth ended  14:00  -  -  $0.41 of $2.00  session -  tag -")
+
+    def test_bad_starts_listed(self):
+        """F1 through `fanout status --all`: one bad record hides no run, and sorts last."""
+        now = time.time()
+        self.plant("aa-good", now - 3600, now - 3600 + 60)
+        for i, at in enumerate(self.BAD):
+            self.plant("bb-bad%d" % i, end=now - 60, at=at)
+        lines = self.status("--all").splitlines()
+        self.assertEqual([l.split()[0] for l in lines],
+                         ["aa-good"] + ["bb-bad%d" % i for i in range(len(self.BAD))])
+        for l in lines[1:]:
+            self.assertTrue(l.split()[1:5] == ["ended", "-", "2/2", "-"], l)
+        doc = json.loads(self.status("--all", "--json"))
+        self.assertEqual(len(doc["runs"]), 1 + len(self.BAD))
+
+    def test_future_start(self):
+        """F4: a start more than a day past now (here in milliseconds) is no start, sorted last."""
+        now = time.time()
+        self.plant("aa-good", now - 3600, now - 3600 + 60)
+        self.plant("bb-ms", end=now - 60, at=1764547200000)
+        self.plant("cc-none", end=now - 120, at=False)
+        lines = self.status("--all").splitlines()
+        self.assertEqual([l.split()[0] for l in lines], ["aa-good", "bb-ms", "cc-none"])
+        self.assertTrue(lines[1].startswith("bb-ms ended  -  2/2  -  $0.20"), lines[1])
+        line = cli.status_line(row(started=NOW + 86400 + 60, ended=NOW + 86400 + 120), now=NOW)
+        self.assertEqual(line, "rv-auth ended  -  -  -  $0.41 of $2.00  session -  tag -")
+        line = cli.status_line(row(started=NOW + 3600, ended=NOW + 3660), now=NOW)
+        self.assertEqual(line, "rv-auth ended  16:00  -  1m  $0.41 of $2.00  session -  tag -")
 
 
 if __name__ == "__main__":

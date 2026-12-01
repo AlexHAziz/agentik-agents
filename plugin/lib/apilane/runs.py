@@ -428,15 +428,30 @@ def status(roots, word, *, every_run=False, session, alive=None):
         runs = [r for r in every(roots) if _session(r) == session]
     rows = [row(roots, r, alive) for r in runs]
     if every_run:
-        rows.sort(key=_newest)
+        now = time.time()
+        rows.sort(key=lambda r: _newest(r, now))
     return rows
 
 
-def _newest(r):
-    """`--all`'s order (packet al15ab-lane-sight, S4): running and starting runs first, then
-    newest first by start; a run with no start last, by id."""
+def start_at(v, now):
+    """A record's start in epoch seconds, or None where it has none it can show (review 1, F1
+    and F4): no time, not a finite number, more than a day past `now`, or one `localtime` cannot
+    take."""
     from apilane import report
-    at = report._epoch(r.get("started"))
+    at = report._epoch(v)
+    if at is None or not math.isfinite(at) or at > now + 86400:
+        return None
+    try:
+        time.localtime(at)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return at
+
+
+def _newest(r, now):
+    """`--all`'s order (packet al15ab-lane-sight, S4): running and starting runs first, then
+    newest first by start; a run with no start (`start_at`) last, by id."""
+    at = start_at(r.get("started"), now)
     return (r["state"] not in ("running", "starting"), at is None, -(at or 0.0), r["id"])
 
 

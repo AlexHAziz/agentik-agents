@@ -689,7 +689,8 @@ def api_lane(rows: list, roots=None):
     names, fanouts = [], set()
     for r in rows:
         what, rid = r.get("what") or "", r.get("id") or ""
-        names.append(what[len("api "):].split(": ", 1)[0] if what.startswith("api ") else "?")
+        name = what[len("api "):].split(": ", 1)[0] if what.startswith("api ") else "?"
+        names.append(CTRL_RE.sub("?", name))           # as the table shows it (review 1, F2)
         fanouts.add(rid.rsplit("-", 1)[0])
     counts = {}
     for n in names:
