@@ -507,6 +507,7 @@ def guard_checks(root: pathlib.Path, w: dict) -> None:
     os.environ["AGENTROUTE_LOG"] = str(w["ledger"])
     try:
         mod = load_tool()
+        mod.api_lane = lambda rows: None            # al15ab: no read of the account's lane
 
         def boom(*a, **k):
             raise RuntimeError("synthetic")
