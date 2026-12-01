@@ -179,6 +179,9 @@ def main():
     if MODE == "deep":
         print("[" * 200000 + "]" * 200000)
         return
+    if MODE == "forwarder":
+        # what the lane leaves when an adapter drives it: its run's folder, named the job's id
+        os.makedirs(os.path.join(os.environ["HOME"], ".local/state/agentik-agents/api/fanouts", job["id"]))
     if MODE == "writer":
         open(os.path.join(OUT, "called"), "w").close()
     if MODE == "noobject":
@@ -358,6 +361,18 @@ class LeakTest(Base):
             if leaky == "lane" and os.environ.get("AL13_CARD"):
                 with open(os.environ["AL13_CARD"], "w") as fh:
                     fh.write(got.stdout)
+
+
+class LaneDrivenTest(Base):
+    def test_d1_an_other_adapter_that_drives_the_lane_is_refused(self):
+        """al13d D1, D2: a run left in the lane's runs folder by an other-side job stops the run, no
+        card; the lane side's own runs there are its own."""
+        got, _l, _o = self.pair("forwarder", "forwarder", "--budget-usd", "2.65")
+        self.assertEqual((got.returncode, got.stdout), (2, ""), got.stderr)
+        self.assertIn("the other adapter drove the lane", got.stderr)
+        self.assertIn("absolute path", got.stderr)
+        self.assertEqual(os.listdir(self.tmp), [])
+        self.assertEqual(self.pair("forwarder", "honest", "--budget-usd", "2.65")[0].returncode, 0)
 
 
 class EffectTest(Base):
