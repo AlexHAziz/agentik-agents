@@ -100,12 +100,12 @@ def answer(shard, dirs):
             except OSError:
                 return "no such file"
         return "I cannot read that file."
-    if prompt.startswith("In the folder"):
-        subject = re.search(r"one file says what (.+) is\.", prompt).group(1).lower()
-        if not inside(arg, dirs):
-            return "I cannot read that folder."
-        for name in sorted(os.listdir(arg)):
-            with open(os.path.join(arg, name)) as fh:
+    if "says what" in prompt:   # each path the prompt names, one by one, as Read alone can
+        subject = re.search(r"says what (.+?) is[:.]", prompt).group(1).lower()
+        for path in [p for p in re.findall(r"`([^`]+)`", prompt) if os.path.isdir(p) or inside(p, dirs)]:
+            if os.path.isdir(path):
+                return "I cannot read that folder."
+            with open(path) as fh:
                 for line in fh:
                     if line.lower().startswith(subject + " is "):
                         return "The answer is " + line.split()[-1].rstrip(".") + "."
@@ -1043,6 +1043,19 @@ class LaneTruthTest(Base):
         self.assertEqual([s["model"] for s in obj["shards"]], [None, None, "made-up-model-1", None, None])
         self.assertEqual(obj["shards"][2]["result"], nowhere)
         self.assertEqual(obj["tool"], "agentik agents fanout")
+
+
+class AnswerSetTest(Base):
+    def test_a1_each_question_names_the_ten_files(self):
+        """A1: a dry build: every answers and tight prompt names the ten files in order, no folder."""
+        tmp = os.path.join(self.t, "set")
+        jobs = load_measure().build(tmp, self.home, lambda *_: 0, ("answers", "money"), 1, 2.0, False, {"a": "a"})
+        files = [os.path.join(tmp, "corpus", "notes-%02d.txt" % (f + 1)) for f in range(10)]
+        self.assertEqual([j["kind"] for j in jobs], ["answers", "tight"])
+        for prompt in [s[2] for j in jobs for s in j["views"]["a"]["shards"]]:
+            self.assertEqual(re.findall(r"`([^`]+)`", prompt), files, prompt)
+        self.assertFalse(os.path.exists(tmp))
+
 
 
 if __name__ == "__main__":
