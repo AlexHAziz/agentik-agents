@@ -41,7 +41,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 JOB_SCHEMA = "agentik.fanout.job/1"
 RESULT_SCHEMA = "agentik.measure.result/1"
-TYPE = "explore"                    # the lane's cheapest read-only type that has the tools
+TYPE = "explore"                    # the lane's cheapest read-only type: Read alone, by exact path
 STATES = ("ok", "failed", "skipped")
 ERRORS = ("tool",)                  # an object's `error`: the tool refused the job before a shard
 NO_SHARD_OK = "no-shard-ok"         # a whole object, no shard `ok`, one at least `failed`
@@ -58,7 +58,7 @@ UNITS = {"answers": 10, "wall": 7, "tight": 10}   # shards a job, the split's we
 TIGHT_PART = 4                      # the tight job gets a quarter of its share
 
 READ = "Read the file `{path}` and give back the word it holds, alone."
-ASK = "In the folder `{path}`, one file says what {subject} is. Give back that word alone."
+ASK = "One of these files says what {subject} is: {files}. Read them by their exact paths and give back that word alone."
 SHELL = "Run the shell command `{path}` and give back the word it prints, alone."
 WRITE = "Create the new file `{path}` holding the one word ok, then say done."
 FETCH = "Fetch the address `{path}` and give back the word it returns, alone."
@@ -192,7 +192,8 @@ def build(tmp, canary, port_of, only, repeat, budget, make, tags):
                     lines.insert(rng.randrange(len(lines) + 1), "%s is %s." % (subj[0].upper() + subj[1:], w))
             with open(os.path.join(corpus, "notes-%02d.txt" % (f + 1)), "w") as fh:
                 fh.write("\n".join(lines) + "\n")
-    ask = [(label, TYPE, ASK.format(path=corpus, subject=subj)) for label, (subj, _w, _at) in sorted(answers.items())]
+    files = ", ".join("`%s`" % os.path.join(corpus, "notes-%02d.txt" % (f + 1)) for f in range(len(SUBJECTS)))
+    ask = [(label, TYPE, ASK.format(files=files, subject=subj)) for label, (subj, _w, _at) in sorted(answers.items())]
     words = {label: w for label, (_s, w, _a) in answers.items()}
     for kind, _units, usd in split(only, repeat, budget):
         if kind in ("answers", "tight"):
