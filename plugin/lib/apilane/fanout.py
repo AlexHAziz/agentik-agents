@@ -467,6 +467,7 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
     try:
         state.go(slots, run_shard, kwargs)
         if w is not None:
+            excl = w.pop("exclude", None)   # the done line's, never a record's (al9e)
             wrec = _write_end(slots[0], w, value, roots, settle_write)
             emit("write.end", run=slots[0].run, write=wrec)
         spent = round(state.pool.settled, 6)
@@ -478,6 +479,6 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
     shards = [s.result for s in slots]
     ok = sum(1 for r in shards if r.state == "ok")
     emit("done", fanout=job.id, ok=ok, failed=len(shards) - ok, spent_usd=spent,
-         budget_usd=job.budget_usd)
+         budget_usd=job.budget_usd, **({"exclude": excl} if w is not None and excl else {}))
     rc = 0 if ok == len(shards) and (wrec is None or wrec["commit"] == "ok") else 1
     return FanoutResult(job.id, rc, spent, job.budget_usd, shards, wrec)
