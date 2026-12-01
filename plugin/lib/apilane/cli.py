@@ -419,8 +419,9 @@ def _took(s):
 
 def _fields(row, now):
     """S4: the start, shards `done/total` and the duration, each `-` where the record lacks it."""
-    from apilane import report, runs
-    began, ended = runs.start_at(row.get("started"), now), report._epoch(row.get("ended"))
+    from apilane import runs
+    began = runs.start_at(row.get("started"), now)
+    ended = runs.end_at(row.get("ended"), began, now)
     done, total = row.get("shards_done"), row.get("shards_total")
     shards = "-" if done is None or total is None else "%d/%d" % (done, total)
     if began is None:

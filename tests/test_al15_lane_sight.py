@@ -276,7 +276,7 @@ class ListTest(Home):
         line = cli.status_line(row(started="not a time", ended=7), now=NOW)
         self.assertEqual(line, "rv-auth ended  -  -  -  $0.41 of $2.00  session -  tag -")
 
-    def plant(self, fid, start=None, end=None, pid=4000, live=None, at=True):
+    def plant(self, fid, start=None, end=None, pid=4000, live=None, at=True, ended=False):
         d = os.path.join(self.roots.state, "fanouts", fid)
         rec = {"schema": "agentik.fanout.start/1", "id": fid, "pid": pid, "pid_started": "t",
                "session": "s-abc", "tag": None, "budget_usd": 2.0}
@@ -291,7 +291,7 @@ class ListTest(Home):
             self.write(os.path.join(d, "fanout.json"), {
                 "schema": "agentik.fanout/1", "id": fid, "rc": 0, "session": "s-abc",
                 "spent_usd": 0.2, "budget_usd": 2.0, "shards": shards, "tag": None,
-                "ended": stamp(end)})
+                "ended": stamp(end) if ended is False else ended})   # else a raw value
         if live is not None:
             self.live("s-abc", fid, live, pid=pid, queued=1, ok=1)
 
@@ -364,6 +364,68 @@ class ListTest(Home):
         self.assertEqual(line, "rv-auth ended  -  -  -  $0.41 of $2.00  session -  tag -")
         line = cli.status_line(row(started=NOW + 3600, ended=NOW + 3660), now=NOW)
         self.assertEqual(line, "rv-auth ended  16:00  -  1m  $0.41 of $2.00  session -  tag -")
+
+
+    # Review 2's value: valid JSON, read by `json.loads` as an int no float can hold.
+    BIG = int("1" + "0" * 400)
+
+    def forms(self):
+        """Every form of `fanout status` (review 2, F1): this session's, by id, and `--all`, each
+        as text and as JSON; each must exit 0 (`status`) and list both runs."""
+        out = {}
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-abc"}):
+            for name, argv in [("mine", []), ("all", ["--all"]), ("id", ["bb-odd"])]:
+                out[name] = self.status(*argv)
+                out[name + "-json"] = json.loads(self.status(*(argv + ["--json"])))
+        return out
+
+    def test_unfloatable(self):
+        """F1 (review 2): a start or an end no float can hold, a string, NaN or infinite is none,
+        in every form, and never raises."""
+        now = time.time()
+        for value in [self.BIG, -self.BIG, "not a time", float("nan"), float("inf")]:
+            for where in ("start", "end"):
+                with self.subTest(value=str(value)[:12], where=where):
+                    shutil.rmtree(self.roots.state, True)
+                    self.plant("aa-good", now - 3600, now - 3600 + 60)
+                    if where == "start":
+                        self.plant("bb-odd", end=now - 60, at=value)
+                        want = ["bb-odd", "ended", "-", "2/2", "-", "$0.20"]
+                    else:
+                        self.plant("bb-odd", now - 7200, end=0, ended=value)
+                        want = ["bb-odd", "ended", time.strftime("%H:%M", time.localtime(now - 7200))
+                                if time.localtime(now - 7200)[:3] == time.localtime(now)[:3]
+                                else None, "2/2", "-", "$0.20"]
+                    out = self.forms()
+                    lines = out["all"].splitlines()
+                    self.assertEqual([l.split()[0] for l in lines], ["aa-good", "bb-odd"])
+                    self.assertEqual(sorted(l.split()[0] for l in out["mine"].splitlines()),
+                                     ["aa-good", "bb-odd"])
+                    self.assertEqual(out["id"], lines[1] + "\n")
+                    got = lines[1].split()
+                    if want[2] is None:                 # another day: `Mon DD HH:MM`
+                        got[2:5] = [" ".join(got[2:5])]
+                        want[2] = time.strftime("%b %d %H:%M", time.localtime(now - 7200))
+                    self.assertEqual(got[:6], want, lines[1])
+                    self.assertEqual([r["id"] for r in out["all-json"]["runs"]],
+                                     ["aa-good", "bb-odd"])
+                    self.assertEqual(len(out["mine-json"]["runs"]), 2)
+                    self.assertEqual(out["id-json"]["runs"][0]["id"], "bb-odd")
+
+    def test_absurd_end(self):
+        """F2 (review 2): an end before its start, or more than a day past now, is no end."""
+        start = "2026-11-30T14:00:00Z"
+        for ended in [1e300, NOW + 86400 + 60, "2026-11-30T13:59:00Z", -5.0]:
+            line = cli.status_line(row(started=start, ended=ended, shards_done=1, shards_total=1),
+                                   now=NOW)
+            self.assertEqual(line, "rv-auth ended  14:00  1/1  -  $0.41 of $2.00  session -  tag -",
+                             ended)
+        line = cli.status_line(row(started=start, ended=NOW + 3600), now=NOW)
+        self.assertEqual(line, "rv-auth ended  14:00  -  2h00m  $0.41 of $2.00  session -  tag -")
+        now = time.time()
+        self.plant("bb-odd", now - 600, end=0, ended=1e300)
+        line = self.status("bb-odd")
+        self.assertEqual(line.split()[3:5], ["2/2", "-"], line)
 
 
 if __name__ == "__main__":

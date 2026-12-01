@@ -433,17 +433,37 @@ def status(roots, word, *, every_run=False, session, alive=None):
     return rows
 
 
+def _at(v):
+    """A record's time in finite epoch seconds, else None: the one guard where `--all` and the
+    status line first read a start or an end (review 2, F1). Any value a JSON record can hold
+    comes back None or a float, an integer no float can hold included, and never raises."""
+    from apilane import report
+    try:
+        at = report._epoch(v)
+    except (OverflowError, ValueError, TypeError):
+        return None
+    return at if at is not None and math.isfinite(at) else None
+
+
 def start_at(v, now):
     """A record's start in epoch seconds, or None where it has none it can show (review 1, F1
     and F4): no time, not a finite number, more than a day past `now`, or one `localtime` cannot
     take."""
-    from apilane import report
-    at = report._epoch(v)
-    if at is None or not math.isfinite(at) or at > now + 86400:
+    at = _at(v)
+    if at is None or at > now + 86400:
         return None
     try:
         time.localtime(at)
     except (OverflowError, OSError, ValueError):
+        return None
+    return at
+
+
+def end_at(v, began, now):
+    """A record's end in epoch seconds, or None (review 2, F2): no finite time, no start, before
+    its start, or more than a day past `now`."""
+    at = _at(v)
+    if at is None or began is None or at < began or at > now + 86400:
         return None
     return at
 
