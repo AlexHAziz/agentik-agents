@@ -392,12 +392,51 @@ def _running_text(row):
     return "%d running" % len(names) + (" (%s)" % _types_text(names) if names else "")
 
 
-def status_line(row):
+def _when(at, now):
+    """A start: local `HH:MM` today, else `Mon DD HH:MM`; `-` where there is none."""
+    if at is None:
+        return "-"
+    t, today = time.localtime(at), time.localtime(now)
+    return time.strftime("%H:%M" if t[:3] == today[:3] else "%b %d %H:%M", t)
+
+
+def _took(s):
+    """A duration as the status tool writes an age: `40s`, `4m`, `1h02m`, `2d03h`."""
+    if s is None:
+        return "-"
+    s = max(0, int(s))
+    if s < 60:
+        return "%ds" % s
+    if s < 3600:
+        return "%dm" % (s // 60)
+    if s < 86400:
+        return "%dh%02dm" % (s // 3600, s % 3600 // 60)
+    return "%dd%02dh" % (s // 86400, s % 86400 // 3600)
+
+
+def _fields(row, now):
+    """S4: the start, shards `done/total` and the duration, each `-` where the record lacks it."""
+    from apilane import report
+    began, ended = report._epoch(row.get("started")), report._epoch(row.get("ended"))
+    done, total = row.get("shards_done"), row.get("shards_total")
+    shards = "-" if done is None or total is None else "%d/%d" % (done, total)
+    if began is None:
+        took = None
+    elif row["state"] == "ended":
+        took = None if ended is None else ended - began
+    else:
+        took = now - began if row["state"] in ("running", "starting") else None
+    return "%s  %s  %s" % (_when(began, now), shards, _took(took))
+
+
+def status_line(row, now=None):
     from apilane import messages
+    now = time.time() if now is None else now
     text = _running_text(row) + (", %d queued" % row["queued"] if row["queued"] else "")
-    line = "%s %s  %s  %s of %s  session %s  tag %s" % (
-        row["id"], row["state"], text, messages.cents(row["spent_usd"]),
-        messages.cents(row["budget_usd"]), row["session"] or "-", row["tag"] or "-")
+    text = "" if row["state"] == "ended" else text + "  "   # an ended run drops `0 running`
+    line = "%s %s  %s  %s%s of %s  session %s  tag %s" % (
+        row["id"], row["state"], _fields(row, now), text, messages.cents(row["spent_usd"]),
+        messages.cents(row["budget_usd"]), (row["session"] or "-")[:8], row["tag"] or "-")
     if row.get("write"):
         line = "\n".join([line] + _write_lost_lines(row["write"]))
     return line
