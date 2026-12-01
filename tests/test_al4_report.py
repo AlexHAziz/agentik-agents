@@ -747,6 +747,8 @@ class StatusToolTest(Home):
             mod = load_status_tool()
             real = mod.api_rows
             mod.api_rows = lambda: real(roots=self.roots, alive=alive_of(100, 11, 12, 21))
+            real_lane = mod.api_lane             # al15ab: the lane's line reads these roots too
+            mod.api_lane = lambda rows: real_lane(rows, roots=self.roots)
             empty_text = self.capture(mod, ["status"])
             empty_json = self.capture(mod, ["status", "--json"])
             r = self.run_rec

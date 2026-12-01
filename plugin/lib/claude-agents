@@ -628,13 +628,24 @@ def collect(args, scanner: CostScan) -> dict:
             agents.extend(helpers_of(sid, files, now, since_s, args.all, meter, ledger, scanner))
         except Exception:                               # noqa: BLE001
             pass
+    extra = None
     try:
-        agents = with_api_rows(agents, api_rows())
+        extra = api_rows()
+        agents = with_api_rows(agents, extra)
     except Exception:                                   # noqa: BLE001 -- the lane adds rows or nothing
         pass
+    lane = None
+    if extra is not None:
+        try:
+            lane = api_lane(extra)
+        except Exception:                               # noqa: BLE001 -- a fault is no line (S2)
+            lane = None
     agents = [sanitise(r) for r in agents]
-    return {"generated": iso(now), "since_min": None if args.all else args.since, "agents": agents,
-            "_now": now, "_absent": absent}
+    table = {"generated": iso(now), "since_min": None if args.all else args.since, "agents": agents,
+             "_now": now, "_absent": absent}
+    if lane is not None:
+        table["api_lane"] = lane
+    return table
 
 
 def api_rows(roots=None, alive=None) -> list:
@@ -652,6 +663,52 @@ def api_rows(roots=None, alive=None) -> list:
     finally:
         sys.dont_write_bytecode = keep
     return report.rows(paths.account() if roots is None else roots, alive=alive)
+
+
+def api_lane(rows: list, roots=None):
+    """The lane's line in numbers (packet al15ab-lane-sight, S1 and S3), or None where the lane
+    is off or its package absent. `rows` are what api_rows() returned: running counts them, each
+    one live shard, its type read from `what` (`api <type>: <label>`) and its fan-out from its
+    run id (`<fan-out>-NN`). Today's spend and the ceiling are `api status`'s: `ledger.day` and
+    `config.lane`. Raises on any fault reading them; collect() then adds nothing."""
+    lib = os.path.dirname(os.path.realpath(__file__))
+    if not os.path.isfile(os.path.join(lib, "apilane", "report.py")):
+        return None
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True    # nothing written beside it
+    try:
+        from apilane import config, ledger, paths
+    finally:
+        sys.dont_write_bytecode = keep
+    roots = paths.account() if roots is None else roots
+    lane = config.lane(roots)
+    if not lane.enabled:
+        return None
+    day = ledger.day(roots)
+    names, fanouts = [], set()
+    for r in rows:
+        what, rid = r.get("what") or "", r.get("id") or ""
+        name = what[len("api "):].split(": ", 1)[0] if what.startswith("api ") else "?"
+        names.append(CTRL_RE.sub("?", name))           # as the table shows it (review 1, F2)
+        fanouts.add(rid.rsplit("-", 1)[0])
+    counts = {}
+    for n in names:
+        counts[n] = counts.get(n, 0) + 1
+    by_type = dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))  # the lane's own order
+    return {"running": len(rows), "by_type": by_type, "fanouts": len(fanouts),
+            "spent_today_usd": round(float(day.get("sum_usd") or 0.0), 6),
+            "day_ceiling_usd": float(lane.max_day_usd)}
+
+
+def lane_line(lane: dict) -> str:
+    """S1: `api lane: 3 running (2 explore, 1 review) in 2 fan-outs · $15.74 of $100.00 today`."""
+    n, f = lane["running"], lane["fanouts"]
+    text = f"api lane: {n} running"
+    if n:
+        types = ", ".join(f"{c} {t}" for t, c in lane["by_type"].items())
+        text += f" ({types}) in {f} fan-out{'' if f == 1 else 's'}"
+    return text + f" · ${lane['spent_today_usd']:.2f} of ${lane['day_ceiling_usd']:.2f} today"
 
 
 def with_api_rows(agents: list, extra: list) -> list:
@@ -752,6 +809,8 @@ def unpriced(agents) -> list:
 
 def render_text(table: dict, args) -> str:
     out = [line([name for name, _w in COLS])]
+    if table.get("api_lane"):
+        out.insert(0, lane_line(table["api_lane"]))
     for r in table["agents"]:
         out.append(line(cells(r, table["_now"])))
     if table.get("_absent"):

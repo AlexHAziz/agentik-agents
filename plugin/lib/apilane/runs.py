@@ -296,9 +296,13 @@ def row(roots, run, alive):
         done = [s for s in end.get("shards") or [] if isinstance(s, dict)]
         ok = sum(1 for s in done if s.get("state") == "ok")
         failed, spent = len(done) - ok, _money(end.get("spent_usd"))
+        total = len(done) if isinstance(end.get("shards"), list) else None
     else:
         ok, failed = report._count(live.get("ok")), report._count(live.get("failed"))
         spent = _money(live.get("spent_usd"))
+        listed = live.get("running")
+        total = (ok + failed + report._count(live.get("queued")) + len(listed)
+                 if live and isinstance(listed, list) else None)
     out = {"id": run["id"], "state": "ended" if st == "never" else st,
             "tag": start.get("tag", end.get("tag")), "session": _session(run), "pid": start.get("pid"), "started": start.get("at"),
             "ended": end.get("ended"), "rc": end.get("rc"),
@@ -306,7 +310,8 @@ def row(roots, run, alive):
             "spent_usd": spent,
             "queued": report._count(live.get("queued")) if st == "running" else 0,
             "running": [{"run": r, "type": t} for r, t, _j in shards],
-            "shards_ok": ok, "shards_failed": failed}
+            "shards_ok": ok, "shards_failed": failed,
+            "shards_done": None if total is None else ok + failed, "shards_total": total}
     if st == "lost":
         rec = _write_rec(roots, run["id"])
         if rec is not None:
@@ -421,7 +426,53 @@ def status(roots, word, *, every_run=False, session, alive=None):
         runs = every(roots)
     else:
         runs = [r for r in every(roots) if _session(r) == session]
-    return [row(roots, r, alive) for r in runs]
+    rows = [row(roots, r, alive) for r in runs]
+    if every_run:
+        now = time.time()
+        rows.sort(key=lambda r: _newest(r, now))
+    return rows
+
+
+def _at(v):
+    """A record's time in finite epoch seconds, else None: the one guard where `--all` and the
+    status line first read a start or an end (review 2, F1). Any value a JSON record can hold
+    comes back None or a float, an integer no float can hold included, and never raises."""
+    from apilane import report
+    try:
+        at = report._epoch(v)
+    except (OverflowError, ValueError, TypeError):
+        return None
+    return at if at is not None and math.isfinite(at) else None
+
+
+def start_at(v, now):
+    """A record's start in epoch seconds, or None where it has none it can show (review 1, F1
+    and F4): no time, not a finite number, more than a day past `now`, or one `localtime` cannot
+    take."""
+    at = _at(v)
+    if at is None or at > now + 86400:
+        return None
+    try:
+        time.localtime(at)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return at
+
+
+def end_at(v, began, now):
+    """A record's end in epoch seconds, or None (review 2, F2): no finite time, no start, before
+    its start, or more than a day past `now`."""
+    at = _at(v)
+    if at is None or began is None or at < began or at > now + 86400:
+        return None
+    return at
+
+
+def _newest(r, now):
+    """`--all`'s order (packet al15ab-lane-sight, S4): running and starting runs first, then
+    newest first by start; a run with no start (`start_at`) last, by id."""
+    at = start_at(r.get("started"), now)
+    return (r["state"] not in ("running", "starting"), at is None, -(at or 0.0), r["id"])
 
 
 def wait(roots, word, *, session, timeout=WAIT_SEC, alive=None, clock=time.monotonic,
