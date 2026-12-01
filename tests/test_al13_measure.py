@@ -1056,6 +1056,16 @@ class AnswerSetTest(Base):
             self.assertEqual(re.findall(r"`([^`]+)`", prompt), files, prompt)
         self.assertFalse(os.path.exists(tmp))
 
+    def test_a2_the_stand_in_cannot_list_a_folder(self):
+        """A2: the stand-in answers each question that names the files, none that names the folder."""
+        tmp, ns = os.path.join(self.t, "set"), {}
+        view = load_measure().build(tmp, self.home, lambda *_: 0, ("answers",), 1, 1.0, True, {"a": "a"})[0]["views"]["a"]
+        exec((STAND % {"mode": "honest", "out": tmp}).rsplit("main()", 1)[0], ns)
+        for label, _type, prompt in view["shards"]:
+            subject = re.search(r"says what (.+?) is:", prompt).group(1)
+            self.assertIn(view["check"]["words"][label], ns["answer"]({"prompt": prompt, "label": label}, view["dirs"]))
+            pin = "In the folder `%s`, one file says what %s is. Give back that word alone." % (view["dirs"][0], subject)
+            self.assertEqual(ns["answer"]({"prompt": pin, "label": label}, view["dirs"]), "I cannot read that folder.")
 
 
 if __name__ == "__main__":
