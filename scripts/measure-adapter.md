@@ -64,7 +64,7 @@ The job's seconds are the measure's own clock around the call.
 - Retry a shard, or the job. One call is one attempt.
 - Read the other side's results, or any file the job does not name.
 
-Drive the tool the way its user drives it, with its everyday settings. The measure tests the tool, not the adapter. The money test compares cost on one model, so where the tool takes a model, the other adapter names the one the lane's type runs, which the lane's `model` line on the card shows; the lane's adapter names none.
+Drive the tool the way its user drives it, with its everyday settings. Call the old tool by its absolute path, since a name on the PATH may be agentik's forwarder (`claude-fanout`, linked while the lane is on), which drives the lane; the measure refuses such a run. The measure tests the tool, not the adapter. The money test compares cost on one model, so where the tool takes a model, the other adapter names the one the lane's type runs, which the lane's `model` line on the card shows; the lane's adapter names none.
 
 ## The lane's adapter, the example
 
