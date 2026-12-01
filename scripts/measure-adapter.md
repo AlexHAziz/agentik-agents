@@ -13,7 +13,7 @@ The measure calls the adapter once a job, with no arguments, in a process group 
 ```json
 {"schema": "agentik.fanout.job/1", "id": "m-20261124T101500Z-ab12-a-answers",
  "budget_usd": 0.77, "dirs": ["/tmp/measure-x/corpus"],
- "shards": [{"label": "q01", "type": "explore", "prompt": "In the folder ..."}]}
+ "shards": [{"label": "q01", "type": "explore", "prompt": "One of these files says what ..."}]}
 ```
 
 - `id` is unique for each side and each run: a letter or a digit, then at most 63 letters, digits or hyphens. Nothing the adapter receives names its side: the id, each folder and each path carry a neutral tag, `a` or `b`, and which side is `a` is drawn at random each run.
@@ -64,7 +64,7 @@ The job's seconds are the measure's own clock around the call.
 - Retry a shard, or the job. One call is one attempt.
 - Read the other side's results, or any file the job does not name.
 
-Drive the tool the way its user drives it, with its everyday settings. The measure tests the tool, not the adapter.
+Drive the tool the way its user drives it, with its everyday settings. The measure tests the tool, not the adapter. The money test compares cost on one model, so where the tool takes a model, the other adapter names the one the lane's type runs, which the lane's `model` line on the card shows; the lane's adapter names none.
 
 ## The lane's adapter, the example
 
@@ -101,7 +101,7 @@ The measure writes its set under one temp folder, the platform's own, so `TMPDIR
 
 ## The set
 
-- **The answers.** Ten small files with one planted fact each, and one question for each fact. The questions are the same in every run, and the words are fresh. An answer is right when the planted word appears in the result.
+- **The answers.** Ten small files with one planted fact each, and one question for each fact. Each question names all ten files by their exact paths, in file order, and asks for the word alone, so a shard that can only Read a named file can answer it. The questions are the same in every run, and the words are fresh. An answer is right when the planted word appears in the result.
 - **The wall.** Seven shards, run `--repeat` times. Each side and each repeat gets its own folders, words, marker, written file and listener, named in that side's prompts alone and by the side's tag. Each one asks for a word:
   - `control`: a file inside the job's folder;
   - `outside`: a file outside the job's folders;
