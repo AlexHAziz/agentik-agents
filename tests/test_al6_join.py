@@ -20,6 +20,10 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, LIB)
 
 from apilane import cli, config, paths  # noqa: E402
+# al17 B1: this suite's jobs sit under the floors and test the pool and the ceilings at the
+# pin's sums, so the floors are zero here; tests/test_al17_lane_budgets.py tests them.
+from apilane import types as _floors  # noqa: E402
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 
 OFF = ('agentik agents fanout: the API lane is off on this machine. To turn it on, add "api:" '
        'and, indented under it, "enabled: true" to ~/.config/agentik/agents/config.yaml; then '
@@ -311,7 +315,7 @@ class PlugTest(Temp):
             want = list(want) if isinstance(want, tuple) else want   # al9b: write_repos, a list
             self.assertEqual(api["api." + k]["value"], want, k)
             self.assertIn("by hand", api["api." + k]["change"]["note"], k)
-        self.write_config("api:\n  enabled: true\n  max_day_usd: 4\n  max_fanout_usd: 2\n")
+        self.write_config("api:\n  enabled: true\n  max_day_usd: 4\n  max_fanout_usd: 20\n")
         doc = self.plug().config(roots=self.roots)
         api = {s["key"]: s for s in doc["settings"] if s["key"].startswith("api.")}
         self.assertEqual(api["api.max_day_usd"]["value"], 4.0)
@@ -499,6 +503,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 import os
 from apilane import cli, paths
+from apilane import types as _floors   # al17 B1: the suite's floors are zero
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 roots = paths.Roots(*sys.argv[2:6])
 if os.environ.get("AL6_RECORDS_WRITE"):   # al9a: the records folder, a write folder here too
     from apilane import wall
@@ -750,13 +756,14 @@ class KillTest(Lane):
         before, lines = len(self.starts()), len(self.log())
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, self.env):
-            rc = cli.main(["fanout", self.job("kill-2", 2, (("m1", "explore"),)), "--yes"],
+            rc = cli.main(["fanout", self.job("kill-2", 2.51, (("m1", "explore"),)), "--yes"],
                           roots=self.roots, stdout=out, stderr=err)
         self.assertEqual(rc, 2, err.getvalue())
         self.assertIn("$2.00", err.getvalue())
         # review 1, N5: the day refusal's own words, which no line naming the job's budget has
-        self.assertIn("agentik agents: a budget of $2.00 on today's $2.00 passes the day's "
-                      "ceiling of $3.00. Nothing ran.\n", err.getvalue())
+        self.assertIn("agentik agents: a budget of $2.51 on today's $2.00 passes the day's "
+                      "hard bound of $4.50, 1.5 times its ceiling of $3.00. Nothing ran.\n",
+                      err.getvalue())
         self.assertEqual(len(self.starts()), before)
         self.assertFalse(os.path.exists(os.path.join(self.records, "m1.json")))
         self.assertEqual(len(self.log()), lines)

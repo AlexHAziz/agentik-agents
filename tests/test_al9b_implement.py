@@ -30,6 +30,10 @@ sys.path.insert(0, LIB)
 sys.path.insert(0, HERE)
 from apilane import argv as A  # noqa: E402
 from apilane import cli as CLI  # noqa: E402
+# al17 B1: this suite's jobs sit under the floors and test the pool and the ceilings at the
+# pin's sums, so the floors are zero here; tests/test_al17_lane_budgets.py tests them.
+from apilane import types as _floors  # noqa: E402
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 from apilane import config as C  # noqa: E402
 from apilane import fanout as F  # noqa: E402
 from apilane import hook as H  # noqa: E402
@@ -288,9 +292,9 @@ class KeyTest(World):
         self.config("api:\n  enabled: true\n  write_repos: [/a/b, /c]\n")
         lane = C.lane(self.roots)
         self.assertEqual(lane.write_repos, ("/a/b", "/c"))
-        self.assertEqual(lane[:6], (True, 2.0, 10.0, None, None, None))
+        self.assertEqual(lane[:6], (True, 20.0, 50.0, None, None, None))   # al17: the defaults
         self.assertEqual(C.DEFAULTS.write_repos, ())
-        self.assertEqual(C.Lane._fields[-1], "write_repos")
+        self.assertEqual(C.Lane._fields[-2:], ("write_repos", "max_month_usd"))   # al17 B3
 
     def test_refused(self):
         for value in ("[a/b]", "3", "/a/b", "[[/a]]", "[/a, 3]"):

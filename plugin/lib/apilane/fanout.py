@@ -55,11 +55,73 @@ def session_name(session):
     return "none"
 
 
+def _floors(job):
+    from apilane import types as _types
+    return [_types.floor(s.type, getattr(s, "fable", False)) for s in job.shards]
+
+
+def floored(job):
+    """(job, raised): the job raised to its floors (al17 B1), `budget_usd` to the sum of its
+    shards' floors and a given `max_shard_usd` to the largest; `raised` is None when nothing
+    moved, else {key: [from, to]} of what did. A job is never refused for its floors."""
+    floors = _floors(job)
+    if not floors:
+        return job, None
+    raised = {}
+    need = round(sum(floors), 6)
+    if job.budget_usd < need - 1e-9:
+        raised["budget_usd"] = [job.budget_usd, need]
+    top = max(floors)
+    if job.max_shard_usd is not None and job.max_shard_usd < top - 1e-9:
+        raised["max_shard_usd"] = [job.max_shard_usd, top]
+    if not raised:
+        return job, None
+    return job._replace(**{k: v[1] for k, v in raised.items()}), raised
+
+
+def asked_usd(job, raised):
+    """The budget the job asked, before its raise to its floors (review 1 F1)."""
+    return (raised or {}).get("budget_usd", [job.budget_usd])[0]
+
+
+def day_warn(budget, asked, day_sum, max_day, hard):
+    """[the day's warning] or []: `raise.day` where the raise alone takes the day past its hard
+    bound, else `soft.day` past its ceiling (al17 B2, review 1 F1)."""
+    fields = {"budget_usd": budget, "asked_usd": asked, "day_sum_usd": day_sum,
+              "max_day_usd": max_day, "hard_usd": hard}
+    if budget + day_sum > hard + 1e-9:
+        return [dict(fields, code="raise.day")]
+    if budget + day_sum > max_day + 1e-9:
+        fields.pop("asked_usd")
+        return [dict(fields, code="soft.day")]
+    return []
+
+
+def levels(p):
+    """The month's levels a plan says (al17 B3), to mark once shown."""
+    return [m["level"] for m in p.get("month") or [] if "level" in m]
+
+
+def notices(p, late=None):
+    """A plan's notices as a JSON's fields (review 1 F4): `raised`, `warn` (with a day warning
+    first said at the reserve) and `month`, each only when there is one."""
+    p = p or {}
+    out = {}
+    if p.get("raised"):
+        out["raised"] = p["raised"]
+    warn = list(p.get("warn") or []) + list(late or [])
+    if warn:
+        out["warn"] = warn
+    if p.get("month"):
+        out["month"] = p["month"]
+    return out
+
 def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
     """The dry run: refuse in R6's order, or return what would run. It starts
     nothing, opens no key, runs no probe, writes no file and makes no folder."""
     if lane.enabled is not True:
         raise FanoutError("lane.off", config=roots.config)
+    job, raised = floored(job)
     w = None
     from apilane import write as _write
     if _write.writing(job):
@@ -68,21 +130,35 @@ def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
         from apilane import wall
         check_dirs = wall.check_dirs
     dirs = list(check_dirs(list(job.dirs), home=roots.home))
-    if job.budget_usd > lane.max_fanout_usd + 1e-9:
-        raise FanoutError("budget.fanout", budget_usd=job.budget_usd,
-                          max_fanout_usd=lane.max_fanout_usd)
+    from apilane.config import SOFT
+    asked = asked_usd(job, raised)
+    warn = []       # al17 B2: past a ceiling warns, past SOFT times it refuses
+    # review 1 F1: the hard bounds judge the budget as asked; a raise past one warns and runs
+    hard = round(lane.max_fanout_usd * SOFT, 6)
+    if asked > hard + 1e-9:
+        raise FanoutError("budget.fanout", budget_usd=asked,
+                          max_fanout_usd=lane.max_fanout_usd, hard_usd=hard)
+    if job.budget_usd > hard + 1e-9:
+        warn.append({"code": "raise.fanout", "budget_usd": job.budget_usd, "asked_usd": asked,
+                     "max_fanout_usd": lane.max_fanout_usd, "hard_usd": hard})
+    elif job.budget_usd > lane.max_fanout_usd + 1e-9:
+        warn.append({"code": "soft.fanout", "budget_usd": job.budget_usd,
+                     "max_fanout_usd": lane.max_fanout_usd, "hard_usd": hard})
     day_sum = ledger.day(roots, now=now)["sum_usd"]
-    if job.budget_usd + day_sum > lane.max_day_usd + 1e-9:
-        raise FanoutError("budget.day", budget_usd=job.budget_usd,
-                          day_sum_usd=day_sum, max_day_usd=lane.max_day_usd)
+    hard = round(lane.max_day_usd * SOFT, 6)
+    if asked + day_sum > hard + 1e-9:
+        raise FanoutError("budget.day", budget_usd=asked,
+                          day_sum_usd=day_sum, max_day_usd=lane.max_day_usd, hard_usd=hard)
+    warn.extend(day_warn(job.budget_usd, asked, day_sum, lane.max_day_usd, hard))
     if models is None:
         from apilane import types as _types
         models = {name: t.model for name, t in _types.TYPES.items()}
     worst = pools.BudgetPool(job.budget_usd)
-    asked = pools.want(job.max_shard_usd, job.budget_usd, len(job.shards))
+    floors = _floors(job)
+    asks = pools.wants(job.max_shard_usd, job.budget_usd, floors)
     shards = []
-    for s in job.shards:
-        grant = worst.reserve(asked)
+    for n, (s, asked) in enumerate(zip(job.shards, asks)):
+        grant = worst.reserve(pools.capped(asked, worst.available, sum(floors[n + 1:]), floors[n]))
         worst.settle(grant, grant)
         model = models.get(s.type)
         if getattr(s, "fable", False) is True:      # al16 T3: the shard asked for Fable
@@ -95,6 +171,14 @@ def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
            "worst_usd": round(worst.settled, 6), "dirs": dirs, "shards": shards}
     if w is not None:
         out["write"] = w
+    if raised:
+        out["raised"] = raised
+    if warn:
+        out["warn"] = warn
+    from apilane import month as _month
+    said = _month.notices(roots, lane, now=now)     # al17 B3: read here, marked by a run
+    if said:
+        out["month"] = [dict(f, code=c) for c, f in said]
     return out
 
 
@@ -298,15 +382,17 @@ class _Run(object):
     def go(self, slots, run_shard, kwargs):
         self.slots = slots
         job = self.job
-        asked = pools.want(job.max_shard_usd, job.budget_usd, len(slots))
+        floors = _floors(job)
+        asks = pools.wants(job.max_shard_usd, job.budget_usd, floors)
         with self.cond:
             self.write_live()
-        for slot in slots:
+        for n, (slot, asked) in enumerate(zip(slots, asks)):
             self.wait(lambda: sum(1 for s in slots if s.state == "running") < job.jobs)
             if self.stop.is_set():
                 break
             free = self.pool.available
-            grant = self.pool.reserve(asked)
+            # the shards after this one keep their floors (review 1 F2)
+            grant = self.pool.reserve(pools.capped(asked, free, sum(floors[n + 1:]), floors[n]))
             if not grant:
                 result = ShardResult(slot.shard.label, slot.shard.type, "skipped", 0.0,
                                      False, None, pools.skip_reason(asked, free),
@@ -408,11 +494,13 @@ def _write_end(slot, w, value, roots, settle):
 
 def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=None,
         ensure_probe=None, started=None, emit=None, now=None, check_dirs=None,
-        models=None, settle_write=None):
-    """Plan, probe, key, reserve, then the shards; settle at the end."""
+        models=None, settle_write=None, mark=True):
+    """Plan, probe, key, reserve, then the shards; settle at the end. `mark` False leaves the
+    month's notices unmarked, for a caller that marks them once it has shown them (review 1 F4)."""
     emit = emit or _quiet
     session = session_name(session)
     p = plan(job, lane=lane, roots=roots, models=models, check_dirs=check_dirs, now=now)
+    job = floored(job)[0]       # the plan's job, raised to its floors (al17 B1)
     emit("plan", plan=p)
     if wrap is None:
         from apilane import wall
@@ -442,11 +530,23 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
         from apilane import run as _run
         run_shard = _run.run_shard
     pid_started = started(os.getpid())
-    ledger.reserve(roots, fanout=job.id, budget_usd=job.budget_usd,
-                   max_day_usd=lane.max_day_usd, session=session, pid=os.getpid(),
-                   pid_started=pid_started, now=now)
+    from apilane.config import SOFT
+    planned = [w["code"] for w in p.get("warn") or []]
+    asked = asked_usd(job, p.get("raised"))
+    held = ledger.reserve(roots, fanout=job.id, budget_usd=job.budget_usd, asked_usd=asked,
+                          max_day_usd=lane.max_day_usd, session=session, pid=os.getpid(),
+                          pid_started=pid_started, now=now, soft=SOFT, warn=planned,
+                          max_month_usd=getattr(lane, "max_month_usd", None))
+    warned = held["warn"]
+    # review 1 F3: a day warning the plan did not print, said at the reserve, before any shard
+    late = [w for w in day_warn(job.budget_usd, asked, held["day_sum_usd"], lane.max_day_usd,
+                                held["hard_usd"]) if w["code"] in warned and w["code"] not in planned]
+    from apilane import month as _month
+    if mark:
+        _month.mark(roots, levels(p), now=now)
     emit("reserved", fanout=job.id, budget_usd=job.budget_usd,
-         day_sum_usd=ledger.day(roots, now=now)["sum_usd"])
+         day_sum_usd=ledger.day(roots, now=now)["sum_usd"], **({"warn": warned} if warned else {}),
+         **({"late": late} if late else {}))
 
     state = _Run(job, lane, roots, session, emit, now, started, pid_started)
     slots = [_Slot(n, s, "%s-%02d" % (job.id, n), p["shards"][n - 1]["model"])
@@ -475,7 +575,8 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
             wrec = _write_end(slots[0], w, value, roots, settle_write)
             emit("write.end", run=slots[0].run, write=wrec)
         spent = round(state.pool.settled, 6)
-        ledger.settle(roots, fanout=job.id, spent_usd=spent, now=now)
+        ledger.settle(roots, fanout=job.id, spent_usd=spent, now=now,
+                      max_month_usd=getattr(lane, "max_month_usd", None))
         state.close_live()
     finally:
         for sig, handler in previous.items():

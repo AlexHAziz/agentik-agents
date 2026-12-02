@@ -175,6 +175,9 @@ def fanout(rest, roots, lane, parts, stdin, stdout, err, child=None):
         raise Usage()
     job = parts.parse(args, stdin=stdin)
     plan = parts.plan(job, lane=lane, roots=roots)
+    from apilane import fanout as _fanout
+    # the job as asked runs and is handed to a detached child: its plan raises it to its floors and
+    # judges the hard bounds on what it asked (al17 B1, review 1 F1)
     ends = None
     if detach:
         rounds, sec = runs.check_bound(job)
@@ -204,7 +207,8 @@ def fanout(rest, roots, lane, parts, stdin, stdout, err, child=None):
             err(messages.say("no.answer"))
             return 1
     if detach:
-        return detach_run(job, roots, stdout, err, as_json, child, parts.started)
+        return detach_run(job, roots, stdout, err, as_json, child, parts.started,
+                          notes=_fanout.notices(plan))
     runs.sweep(roots, alive=parts.alive)
     # the run's folder by one exclusive mkdir, as --detach takes it, unless this is the detached
     # child of the folder's maker (its stdout is the folder's log.txt): one run a folder (R1-F2, F3)
@@ -219,6 +223,12 @@ def fanout(rest, roots, lane, parts, stdin, stdout, err, child=None):
             runs.drop(roots, job.id, made)
 
 
+def _raised_usd(job):
+    """The budget the job runs with, raised to its floors (al17 B1)."""
+    from apilane import fanout as _fanout
+    return _fanout.floored(job)[0].budget_usd
+
+
 def _foreground(job, roots, lane, parts, stdout, err, as_json):
     from apilane import messages, report, runs
     session = session_id()
@@ -226,12 +236,18 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
     claude = parts.find_claude()
 
     def emit(event, **fields):
-        if event == "reserved":
+        if event == "plan":
+            held["plan"] = fields.get("plan") or {}
+        elif event == "reserved":
+            held["late"] = fields.get("late") or []
             pid = os.getpid()
             runs.write(roots, job.id, "start.json", {
                 "schema": runs.START_SCHEMA, "id": job.id, "pid": pid,
                 "pid_started": parts.started(pid), "session": session if session else "none",
-                "tag": getattr(job, "tag", None), "budget_usd": job.budget_usd, "at": _stamp()})
+                "tag": getattr(job, "tag", None), "budget_usd": _raised_usd(job), "at": _stamp(),
+                **({"warn": fields["warn"]} if fields.get("warn") else {})})
+            for w in fields.get("late") or []:     # review 1 F3: the day's warning at the reserve
+                err(messages.say(w["code"], **{k: v for k, v in w.items() if k != "code"}))
             err(messages.say("reserved", **fields))
         elif event in ("shard.start", "shard.end"):
             line = report.line(session, roots, alive=parts.alive)
@@ -254,7 +270,7 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
 
     result = parts.run(job, lane=lane, roots=roots, session=session, claude=claude, wrap=parts.wrap,
                        key=lambda: parts.key_load(roots), ensure_probe=ensure_probe,
-                       started=parts.started, emit=emit)
+                       started=parts.started, emit=emit, **({"mark": False} if as_json else {}))
     shards = list(result.shards or [])
     obj = {"schema": "agentik.fanout/1", "id": result.id, "rc": result.rc,
            "session": session, "spent_usd": result.spent_usd,
@@ -270,7 +286,12 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
         if "term" in held:
             signal.signal(signal.SIGTERM, held.pop("term"))
     if as_json:
-        stdout.write(json.dumps(obj) + "\n")
+        # review 1 F4: the JSON carries every notice the plain plan prints, and the month's are
+        # marked said for the day only once it is written
+        from apilane import fanout as _fanout, month as _month
+        stdout.write(json.dumps(dict(obj, **_fanout.notices(held.get("plan"), held.get("late")))) + "\n")
+        stdout.flush()
+        _month.mark(roots, _fanout.levels(held.get("plan") or {}))
     else:
         for n, s in enumerate(shards):
             stdout.write(messages.shard(s, wrec if n == 0 else None) + "\n")
@@ -306,12 +327,14 @@ def _text(path):
         return ""
 
 
-def detach_run(job, roots, stdout, err, as_json, child=None, started=None):
+def detach_run(job, roots, stdout, err, as_json, child=None, started=None, notes=None):
     """--detach: start `fanout - --yes` in a session of its own, then poll, never signal, until
     its start.json holds its pid (0), it is gone (1 reserved, else its own exit), or 120 s (124).
     It records its child's pid and start time in child.json, and removes only the folder it made
-    while that holds no start.json (R1-F2, F4)."""
+    while that holds no start.json (R1-F2, F4). Its --json line carries `notes`, the plan's notices
+    (review 1 F4); the child, run with --yes, prints them to its log and marks the month's."""
     from apilane import messages, proc, runs
+    budget = _raised_usd(job)
     path, made = runs.make(roots, job.id)
     err(messages.say("detach.starting", id=job.id))
     log = os.path.join(path, "log.txt")
@@ -347,17 +370,17 @@ def detach_run(job, roots, stdout, err, as_json, child=None, started=None):
             if as_json:
                 stdout.write(json.dumps({"schema": "agentik.fanout/1", "id": job.id, "pid": kid.pid,
                                          "session": start.get("session"), "tag": getattr(job, "tag", None),
-                                         "budget_usd": job.budget_usd}) + "\n")
+                                         "budget_usd": budget, **(notes or {})}) + "\n")
             else:
                 stdout.write(job.id + "\n")
             stdout.flush()
-            err(messages.say("detach.done", id=job.id, pid=kid.pid, budget_usd=job.budget_usd))
+            err(messages.say("detach.done", id=job.id, pid=kid.pid, budget_usd=budget))
             return 0
         if done:
             text = _text(log).rstrip("\n")
             if any(l.get("kind") == "reserve" and l.get("pid") == kid.pid
                    for l in runs.usage(roots, job.id)):
-                err(messages.say("detach.lost", id=job.id, budget_usd=job.budget_usd))
+                err(messages.say("detach.lost", id=job.id, budget_usd=budget))
                 if text:
                     err(text)
                 return 1
@@ -667,6 +690,13 @@ def status(roots, lane, parts, *, as_json=False):
         if not isinstance(getattr(e, "code", None), str):
             raise
         day, day_fault = None, messages.say(e.code, **(getattr(e, "fields", None) or {}))
+    month = None        # al17 B3: the month against its key, said each time here, never marked
+    if getattr(lane, "max_month_usd", None) is not None and not day_fault:
+        from apilane import ledger, month as _month
+        try:
+            month = _month.standing(ledger.month(roots)["sum_usd"], lane.max_month_usd)
+        except ledger.LedgerError:
+            month = None
     gated, gates = _gated(roots)
     running = len(report.rows(roots, alive=parts.alive))
     live = _live(roots)
@@ -691,7 +721,7 @@ def status(roots, lane, parts, *, as_json=False):
                            "key": key, "probe": probe, "console_limit_usd": lane.console_limit_usd,
                            "max_fanout_usd": lane.max_fanout_usd, "max_day_usd": lane.max_day_usd,
                            "day": day, "day_fault": day_fault, "running": running, "live": live,
-                           "gated": gated, "steps_left": len(steps)})
+                           "gated": gated, "steps_left": len(steps), "month": month})
     out = []
     if steps:
         out += [messages.say("first.run"), "Steps left:"] + steps
@@ -718,6 +748,10 @@ def status(roots, lane, parts, *, as_json=False):
         for u in (day or {}).get("unsettled") or []:
             out.append("reserved, no settle: %s %s, pid %s" % (
                 u.get("fanout"), messages.cents(u.get("budget_usd")), u.get("pid")))
+    if month:
+        out.append("month:     %s of %s; its pace today %s%s" % (
+            messages.cents(month["spent_usd"]), messages.cents(month["max_month_usd"]),
+            messages.cents(month["pace_usd"]), ", over its pace" if month["over_pace"] else ""))
     for f in live:
         out.append("live fan-out: %s, pid %s" % (f["fanout"], f["pid"]))
     if not gated:

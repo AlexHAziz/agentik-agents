@@ -61,6 +61,23 @@ def want(max_shard_usd, budget_usd, count):
     return max_shard_usd or budget_usd / count
 
 
+def wants(max_shard_usd, budget_usd, floors):
+    """Each shard's ask (al17 B1): `max_shard_usd` when given; else the budget split evenly when
+    the shards' floors are equal, as `want` splits it, and else each shard's floor's share of it,
+    so a budget at or above the floors' sum grants every shard at least its floor."""
+    count = len(floors)
+    if max_shard_usd or not count or len(set(floors)) <= 1:
+        return [want(max_shard_usd, budget_usd, count or 1)] * count
+    total = float(sum(floors))
+    return [budget_usd * f / total for f in floors]
+
+
+def capped(asked, free, held, floor):
+    """A shard's ask less what the shards after it hold for their floors (`held`), never below
+    its own floor (review 1 F2): with `max_shard_usd` given, a budget at or above the floors' sum
+    still grants every shard at least its floor."""
+    return min(asked, max(free - held, floor))
+
 def skip_reason(asked, free):
     """Why a shard the pool would not fund is skipped: `floor` when its own
     ask is under the floor, else `budget`, the pool having too little left."""

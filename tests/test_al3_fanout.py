@@ -31,6 +31,10 @@ sys.path.insert(0, LIB)
 from apilane import job as J  # noqa: E402
 from apilane import pool as P  # noqa: E402
 from apilane import ledger as L  # noqa: E402
+# al17 B1: this suite's jobs sit under the floors and test the pool and the ceilings at the
+# pin's sums, so the floors are zero here; tests/test_al17_lane_budgets.py tests them.
+from apilane import types as _floors  # noqa: E402
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 from apilane import fanout as F  # noqa: E402
 
 TYPES = {"review", "explore", "analyze"}
@@ -434,7 +438,7 @@ class LedgerTest(Base):
         reserve(self.roots, "a", 6.0)
         e = self.assertCode("budget.day", reserve, self.roots, "b", 6.0)
         self.assertEqual(e.fields, {"budget_usd": 6.0, "day_sum_usd": 6.0,
-                                    "max_day_usd": 10.0})
+                                    "max_day_usd": 10.0, "hard_usd": 10.0})
         self.assertEqual(len(log_lines(self.roots)), 1)
         reserve(self.roots, "c", 4.0)
 
@@ -461,7 +465,8 @@ class LedgerTest(Base):
         self.assertFalse(os.path.exists(self.roots.state))
 
     def test_old_lines_leave_at_a_reservation(self):
-        reserve(self.roots, "old", 1.0, now=DAY - timedelta(days=8))
+        # al17 B3: the ledger keeps the calendar month too, so "old" is of the month before
+        reserve(self.roots, "old", 1.0, now=DAY - timedelta(days=13))
         reserve(self.roots, "new", 1.0)
         self.assertEqual([x["fanout"] for x in log_lines(self.roots)], ["new"])
 
@@ -521,7 +526,7 @@ class PlanTest(Base):
         def plan(job, lane, check=bad_dirs):
             return F.plan(job, lane=lane, roots=self.roots, models=MODELS,
                           check_dirs=check, now=DAY)
-        big = make_job(3.0)
+        big = make_job(3.01)    # al17 B2: past 1.5 times the $2 ceiling
         off = make_lane(enabled=False, console_limit_usd=None)
         e = self.assertCode("lane.off", plan, big, off)
         self.assertEqual(e.fields, {"config": self.roots.config})
@@ -532,11 +537,11 @@ class PlanTest(Base):
         self.assertCode("budget.fanout", plan, big, none, ok)
         self.assertEqual(plan(make_job(1.0), none, ok)["budget_usd"], 1.0)
         e = self.assertCode("budget.fanout", plan, big, make_lane(), ok)
-        self.assertEqual(e.fields, {"budget_usd": 3.0, "max_fanout_usd": 2.0})
-        reserve(self.roots, "earlier", 9.0)
+        self.assertEqual(e.fields, {"budget_usd": 3.01, "max_fanout_usd": 2.0, "hard_usd": 3.0})
+        reserve(self.roots, "earlier", 13.5, max_day=100.0)
         e = self.assertCode("budget.day", plan, make_job(2.0), make_lane(), ok)
-        self.assertEqual(e.fields, {"budget_usd": 2.0, "day_sum_usd": 9.0,
-                                    "max_day_usd": 10.0})
+        self.assertEqual(e.fields, {"budget_usd": 2.0, "day_sum_usd": 13.5,
+                                    "max_day_usd": 10.0, "hard_usd": 15.0})
 
 
 # ---------------------------------------------------------------- the run
@@ -627,6 +632,8 @@ CHILD = r"""
 import os, signal, subprocess, sys, time, types, collections
 sys.path.insert(0, sys.argv[1])
 from apilane import fanout, job
+from apilane import types as _floors   # al17 B1: the suite's floors are zero
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 state, mode, budget, fid = sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5]
 roots = types.SimpleNamespace(home=os.path.dirname(state), config="c", state=state, store="")
 lane = types.SimpleNamespace(enabled=True, max_fanout_usd=10.0, max_day_usd=10.0,
@@ -689,7 +696,7 @@ class KillTest(Base):
         self.assertEqual([u["fanout"] for u in d["unsettled"]], ["k1"])
         lane = make_lane(max_fanout_usd=10.0)
         h = Harness(self.roots)
-        self.assertCode("budget.day", run_fanout, make_job(9.0, id="k2"),
+        self.assertCode("budget.day", run_fanout, make_job(13.01, id="k2"),   # al17 B2: past 1.5x
                         self.roots, h, lane=lane)
         self.assertNotIn("shard", h.calls)
         self.assertNotIn("key", h.calls)

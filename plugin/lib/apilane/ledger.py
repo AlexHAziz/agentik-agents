@@ -125,6 +125,11 @@ def _sum(lines, day):
     return round(total, 6), round(settled, 6), round(held, 6), unsettled
 
 
+def _month_sum(lines, month):
+    days = sorted({x["day"] for x in lines if x["kind"] == "reserve" and x["day"][:7] == month})
+    return round(sum(_sum(lines, d)[0] for d in days), 6)
+
+
 def _mkdir(roots):
     os.makedirs(roots.state, mode=0o700, exist_ok=True)
     os.chmod(roots.state, 0o700)
@@ -166,8 +171,9 @@ def _append(roots, obj):
 
 
 def _prune(roots, lines, dt):
-    """Drop lines older than KEEP_DAYS, by one rename. Returns what is kept."""
-    cutoff = (dt - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
+    """Drop lines older than KEEP_DAYS and than the calendar month (al17 B3), by one rename.
+    Returns what is kept."""
+    cutoff = min((dt - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d"), dt.strftime("%Y-%m-01"))
     kept = [x for x in lines if x["at"][:10] >= cutoff]
     if len(kept) == len(lines):
         return lines
@@ -185,9 +191,12 @@ def _prune(roots, lines, dt):
 
 
 def reserve(roots, *, fanout, budget_usd, max_day_usd, session, pid, pid_started,
-            now=None):
-    """Under the lock: refuse `id.used` or `budget.day`, else append the
-    reservation and sync it to disk before returning."""
+            now=None, soft=1.0, warn=None, max_month_usd=None, asked_usd=None):
+    """Under the lock: refuse `id.used` or `budget.day`, the day held at `soft` times
+    `max_day_usd` (al17 B2) for the budget as asked (`asked_usd`, before a raise to the floors,
+    which never refuses: review 1 F1), else append the reservation, with the plan's `warn` codes and
+    the day's as the locked total gives it, and sync it to disk. Returns {"warn": the codes written,
+    "day_sum_usd": the locked total before it, "hard_usd": the day's hard bound}."""
     dt = utcnow(now)
     day = dt.strftime("%Y-%m-%d")
     with _locked(roots):
@@ -196,14 +205,30 @@ def reserve(roots, *, fanout, budget_usd, max_day_usd, session, pid, pid_started
             if x["kind"] == "reserve" and x["fanout"] == fanout:
                 raise LedgerError("id.used", id=fanout, day=x["day"])
         total = _sum(lines, day)[0]
-        if budget_usd + total > max_day_usd + 1e-9:
-            raise LedgerError("budget.day", budget_usd=budget_usd,
-                              day_sum_usd=total, max_day_usd=max_day_usd)
+        hard = round(max_day_usd * soft, 6)
+        asked = budget_usd if asked_usd is None else asked_usd
+        if asked + total > hard + 1e-9:
+            raise LedgerError("budget.day", budget_usd=asked, day_sum_usd=total,
+                              max_day_usd=max_day_usd, hard_usd=hard)
+        # review 1 F3: the day's warning decided again from the locked total, so a day another
+        # fan-out's reserve took past its ceiling since the plan still warns
+        codes = list(warn or [])
+        if budget_usd + total > hard + 1e-9:
+            codes.append("raise.day")
+        elif budget_usd + total > max_day_usd + 1e-9:
+            codes.append("soft.day")
+        codes = [c for i, c in enumerate(codes) if c not in codes[:i]
+                 and not (c == "soft.day" and "raise.day" in codes)]
         _prune(roots, lines, dt)
-        _append(roots, {"schema": SCHEMA, "kind": "reserve", "fanout": fanout,
-                        "day": day, "at": stamp(dt),
-                        "budget_usd": round(float(budget_usd), 6), "pid": pid,
-                        "pid_started": pid_started, "session": session})
+        line = {"schema": SCHEMA, "kind": "reserve", "fanout": fanout,
+                "day": day, "at": stamp(dt),
+                "budget_usd": round(float(budget_usd), 6), "pid": pid,
+                "pid_started": pid_started, "session": session}
+        if codes:
+            line["warn"] = codes
+        _append(roots, line)
+        _spend(roots, lines + [line], dt, max_month_usd)
+    return {"warn": codes, "day_sum_usd": total, "hard_usd": hard}
 
 
 def book(roots, *, fanout, run, type, model, state, cost_usd, estimated, now=None):
@@ -216,7 +241,7 @@ def book(roots, *, fanout, run, type, model, state, cost_usd, estimated, now=Non
                         "estimated": bool(estimated), "at": stamp(dt)})
 
 
-def settle(roots, *, fanout, spent_usd, now=None):
+def settle(roots, *, fanout, spent_usd, now=None, max_month_usd=None):
     """A fan-out's end: what it spent, on its reservation's day."""
     dt = utcnow(now)
     day = dt.strftime("%Y-%m-%d")
@@ -237,6 +262,35 @@ def settle(roots, *, fanout, spent_usd, now=None):
         _append(roots, {"schema": SCHEMA, "kind": "settle", "fanout": fanout,
                         "day": day, "at": stamp(dt),
                         "spent_usd": round(float(spent_usd), 6)})
+        _spend(roots, _read(roots), dt, max_month_usd)    # al17 B4
+
+
+SPEND = "spend.json"
+SPEND_SCHEMA = "agentik.api.spend/1"
+
+
+def _spend(roots, lines, dt, max_month_usd):
+    """al17 B4: the day's and the month's sums, for the band (agentik-session), which reads this
+    one small file rather than the log. Written under the lock at a reserve and a settle."""
+    day, name = dt.strftime("%Y-%m-%d"), dt.strftime("%Y-%m")
+    obj = {"schema": SPEND_SCHEMA, "day": day, "day_usd": _sum(lines, day)[0], "month": name,
+           "month_usd": _month_sum(lines, name), "max_month_usd": max_month_usd, "at": stamp(dt)}
+    tmp = _path(roots, SPEND + ".tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(obj, fh, sort_keys=True)
+        os.replace(tmp, _path(roots, SPEND))
+    except OSError:
+        pass
+
+
+def month(roots, *, now=None):
+    """The UTC month's sum, each of its days by the day's rule (al17 B3). Writes nothing."""
+    name = utcnow(now).strftime("%Y-%m")
+    with _locked(roots, create=False):
+        lines = _read(roots)
+    return {"month": name, "sum_usd": _month_sum(lines, name)}
 
 
 def day(roots, *, now=None):
