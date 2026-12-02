@@ -1,0 +1,18 @@
+# Scoped project receipts
+
+Use these commands from a trusted checkout on POSIX. The supervisor owns a private registry outside all worker mounts. Finish or fence the writer before verification. Only the trusted operator can initialize policy, authorize an expected identity, select a Git source, or invoke verification and release.
+
+    python3 -I core/receipts/scoped.py init --root REGISTRY --project demo
+    python3 -I core/receipts/scoped.py authorize --root REGISTRY --project demo --run-id r1 --attempt-id a1 --kind file --path result.txt --expected-id SHA256
+    python3 -I core/receipts/scoped.py verify --root REGISTRY --project demo --run-id r1 --attempt-id a1
+    python3 -I core/receipts/scoped.py release --root REGISTRY --project demo --run-id r1 --attempt-id a1
+
+Supply the digest from an independent oracle. Authorization returns the attempt workspace. Place the artifact at its registered relative path. The project pins the trusted checker version and source digest. Verification preserves the examined bytes under `state/PROJECT/RUN/ATTEMPT/CANDIDATE_SHA256.bin` and publishes one original `receipt.json`. Identical retries return the same evidence. Conflicting outcomes require a new attempt. Exit 0 indicates success, 1 a verified content mismatch, and 2 a blocked supervisor check. The digest in the CLI response identifies the original receipt bytes. Release rechecks the candidate, policy, scope and protected snapshot. Consume the protected snapshot or exact Git revision in the landing transaction.
+
+For Git supply `--kind git --path code --expected-id COMMIT --git-source OPERATOR_REPOSITORY`. Place a standalone checkout under `code/`. The checker compares the current revision, staged index, complete file set, bytes and executable bits against immutable objects from the trusted repository. The snapshot contains the raw Git commit payload. The source repository must retain that commit and its objects through landing. This profile supports SHA-1 Git repositories, regular files up to 8 MiB, 2,000 entries, and 64 MiB total. Symlinks, submodules and linked worktrees block verification. Project and attempt IDs come from the supervisor. A release consumer must also enforce current run ownership and fencing.
+
+To sanitize a staged worker event stream use `events` with the same registered scope. Its public fields are schema_major, integer seq and a fixed phase. Free text, unknown fields and malformed frames are discarded. The limit is 4 KiB per frame, 256 KiB and 256 public events per stream, and five seconds of input. Raw worker diagnostics belong on a private channel.
+
+The offline Docker launcher in `core/policy/confine.py` accepts the same scope, an installed image digest and an explicit in-image command. It mounts only the authorized workspace, disables external networking, drops capabilities and discards the child's output. The supervisor runs on the host. Workers must have no host shell, daemon socket, or access to the registry. For workers with model streams, use a separate private transport as in the OpenHands pilot. This release profile covers local single-owner registries and trusted verifiers.
+
+Run the default receipt and event tests with `python3 -m unittest discover -s tests/receipts` and `python3 -m unittest discover -s tests/isolation`. Use `python3 tests/isolation/live.py --image sha256:...` for the two-project offline container check with a locally installed Alpine image. To compare the original platform observations, run `python3 core/receipts/compare.py FIRST_RECEIPT SECOND_RECEIPT`. It reads the original byte hashes, compares all 11 WI-01 cases, and retains the fixture digests, Git revision, child command, exit and input digests in its result.
