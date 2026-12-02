@@ -175,6 +175,8 @@ def fanout(rest, roots, lane, parts, stdin, stdout, err, child=None):
         raise Usage()
     job = parts.parse(args, stdin=stdin)
     plan = parts.plan(job, lane=lane, roots=roots)
+    from apilane import fanout as _fanout
+    job = _fanout.floored(job)[0]       # what runs, and what a detached child is handed (al17 B1)
     ends = None
     if detach:
         rounds, sec = runs.check_bound(job)

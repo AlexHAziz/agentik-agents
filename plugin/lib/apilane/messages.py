@@ -248,6 +248,12 @@ def plan(p, lane):
     out = ["fan-out %s: %d shard%s, budget %s, worst case %s; today %s of %s spent" % (
         p.get("id"), len(shards), "" if len(shards) == 1 else "s", cents(p.get("budget_usd")),
         cents(p.get("worst_usd")), cents(p.get("day_sum_usd")), cents(lane.max_day_usd))]
+    raised = p.get("raised") or {}
+    if raised:
+        out.append("  raised to its floors: " + ", ".join(
+            "%s %s to %s" % ({"budget_usd": "budget", "max_shard_usd": "max shard"}[k],
+                             cents(v[0]), cents(v[1])) for k, v in sorted(raised.items()))
+            + " (explore $5, the other types $10, a fable shard twice its type's)")
     for i, s in enumerate(shards, 1):
         out.append("  %02d %-8s %-24s grant %s, ceiling %s  %s" % (
             i, s.get("type"), s.get("model"), cents(s.get("grant_usd")), cents(s.get("ceiling_usd")),

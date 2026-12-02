@@ -31,6 +31,10 @@ sys.path.insert(0, LIB)
 from apilane import job as J  # noqa: E402
 from apilane import pool as P  # noqa: E402
 from apilane import ledger as L  # noqa: E402
+# al17 B1: this suite's jobs sit under the floors and test the pool and the ceilings at the
+# pin's sums, so the floors are zero here; tests/test_al17_lane_budgets.py tests them.
+from apilane import types as _floors  # noqa: E402
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 from apilane import fanout as F  # noqa: E402
 
 TYPES = {"review", "explore", "analyze"}
@@ -627,6 +631,8 @@ CHILD = r"""
 import os, signal, subprocess, sys, time, types, collections
 sys.path.insert(0, sys.argv[1])
 from apilane import fanout, job
+from apilane import types as _floors   # al17 B1: the suite's floors are zero
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 state, mode, budget, fid = sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5]
 roots = types.SimpleNamespace(home=os.path.dirname(state), config="c", state=state, store="")
 lane = types.SimpleNamespace(enabled=True, max_fanout_usd=10.0, max_day_usd=10.0,

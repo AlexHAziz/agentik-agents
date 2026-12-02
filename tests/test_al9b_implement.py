@@ -30,6 +30,10 @@ sys.path.insert(0, LIB)
 sys.path.insert(0, HERE)
 from apilane import argv as A  # noqa: E402
 from apilane import cli as CLI  # noqa: E402
+# al17 B1: this suite's jobs sit under the floors and test the pool and the ceilings at the
+# pin's sums, so the floors are zero here; tests/test_al17_lane_budgets.py tests them.
+from apilane import types as _floors  # noqa: E402
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 from apilane import config as C  # noqa: E402
 from apilane import fanout as F  # noqa: E402
 from apilane import hook as H  # noqa: E402

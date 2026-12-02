@@ -70,6 +70,8 @@ import json, os, signal, sys, time, types
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 from apilane import cli, paths
+from apilane import types as _floors   # al17 B1: the suite's floors are zero
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 roots = paths.Roots(*sys.argv[2:6])
 hook, child, argv = sys.argv[6], json.loads(sys.argv[7]), sys.argv[8:]
 parts = cli.Parts()

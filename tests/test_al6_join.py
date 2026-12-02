@@ -20,6 +20,10 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, LIB)
 
 from apilane import cli, config, paths  # noqa: E402
+# al17 B1: this suite's jobs sit under the floors and test the pool and the ceilings at the
+# pin's sums, so the floors are zero here; tests/test_al17_lane_budgets.py tests them.
+from apilane import types as _floors  # noqa: E402
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 
 OFF = ('agentik agents fanout: the API lane is off on this machine. To turn it on, add "api:" '
        'and, indented under it, "enabled: true" to ~/.config/agentik/agents/config.yaml; then '
@@ -499,6 +503,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 import os
 from apilane import cli, paths
+from apilane import types as _floors   # al17 B1: the suite's floors are zero
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 roots = paths.Roots(*sys.argv[2:6])
 if os.environ.get("AL6_RECORDS_WRITE"):   # al9a: the records folder, a write folder here too
     from apilane import wall

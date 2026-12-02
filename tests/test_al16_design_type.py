@@ -29,6 +29,10 @@ from apilane import fanout as F  # noqa: E402
 from apilane import job as J  # noqa: E402
 from apilane import messages as M  # noqa: E402
 from apilane import types as T  # noqa: E402
+# al17 B1: this suite's jobs sit under the floors and test the pool and the ceilings at the
+# pin's sums, so the floors are zero here; tests/test_al17_lane_budgets.py tests them.
+from apilane import types as _floors  # noqa: E402
+_floors.FLOORS.update(dict.fromkeys(_floors.FLOORS, 0.0))
 import test_al1_run as al1  # noqa: E402
 
 OPUS, SONNET, FABLE = "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"

@@ -55,11 +55,36 @@ def session_name(session):
     return "none"
 
 
+def _floors(job):
+    from apilane import types as _types
+    return [_types.floor(s.type, getattr(s, "fable", False)) for s in job.shards]
+
+
+def floored(job):
+    """(job, raised): the job raised to its floors (al17 B1), `budget_usd` to the sum of its
+    shards' floors and a given `max_shard_usd` to the largest; `raised` is None when nothing
+    moved, else {key: [from, to]} of what did. A job is never refused for its floors."""
+    floors = _floors(job)
+    if not floors:
+        return job, None
+    raised = {}
+    need = round(sum(floors), 6)
+    if job.budget_usd < need - 1e-9:
+        raised["budget_usd"] = [job.budget_usd, need]
+    top = max(floors)
+    if job.max_shard_usd is not None and job.max_shard_usd < top - 1e-9:
+        raised["max_shard_usd"] = [job.max_shard_usd, top]
+    if not raised:
+        return job, None
+    return job._replace(**{k: v[1] for k, v in raised.items()}), raised
+
+
 def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
     """The dry run: refuse in R6's order, or return what would run. It starts
     nothing, opens no key, runs no probe, writes no file and makes no folder."""
     if lane.enabled is not True:
         raise FanoutError("lane.off", config=roots.config)
+    job, raised = floored(job)
     w = None
     from apilane import write as _write
     if _write.writing(job):
@@ -79,9 +104,9 @@ def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
         from apilane import types as _types
         models = {name: t.model for name, t in _types.TYPES.items()}
     worst = pools.BudgetPool(job.budget_usd)
-    asked = pools.want(job.max_shard_usd, job.budget_usd, len(job.shards))
+    asks = pools.wants(job.max_shard_usd, job.budget_usd, _floors(job))
     shards = []
-    for s in job.shards:
+    for s, asked in zip(job.shards, asks):
         grant = worst.reserve(asked)
         worst.settle(grant, grant)
         model = models.get(s.type)
@@ -95,6 +120,8 @@ def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
            "worst_usd": round(worst.settled, 6), "dirs": dirs, "shards": shards}
     if w is not None:
         out["write"] = w
+    if raised:
+        out["raised"] = raised
     return out
 
 
@@ -298,10 +325,10 @@ class _Run(object):
     def go(self, slots, run_shard, kwargs):
         self.slots = slots
         job = self.job
-        asked = pools.want(job.max_shard_usd, job.budget_usd, len(slots))
+        asks = pools.wants(job.max_shard_usd, job.budget_usd, _floors(job))
         with self.cond:
             self.write_live()
-        for slot in slots:
+        for slot, asked in zip(slots, asks):
             self.wait(lambda: sum(1 for s in slots if s.state == "running") < job.jobs)
             if self.stop.is_set():
                 break
@@ -413,6 +440,7 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
     emit = emit or _quiet
     session = session_name(session)
     p = plan(job, lane=lane, roots=roots, models=models, check_dirs=check_dirs, now=now)
+    job = floored(job)[0]       # the plan's job, raised to its floors (al17 B1)
     emit("plan", plan=p)
     if wrap is None:
         from apilane import wall

@@ -99,6 +99,10 @@ sketch inside the design.''' + TOOL_LIMITS
 EFFORT = {"review": "medium", "explore": "low", "analyze": "high", "implement": "high",
           "design": "high"}
 
+# al17 B1: each type's floor, the least a shard of it is granted, in dollars; a shard with
+# `"fable": true` has twice its type's. A job under its floors is raised to them, never refused.
+FLOORS = {"explore": 5.0, "review": 10.0, "analyze": 10.0, "implement": 10.0, "design": 10.0}
+
 # The two file tools the CLI offers under --bare; --tools only narrows what it offers (al9c W1).
 WRITE_TOOLS = ("Read", "Edit")
 
@@ -120,6 +124,11 @@ def effort(name, fable=False):
     """The effort a shard of type `name` runs at."""
     base = EFFORT[name]
     return FABLE_EFFORT.get(base, base) if fable is True else base
+
+
+def floor(name, fable=False):
+    """The floor of a shard of type `name`, in dollars."""
+    return FLOORS[name] * (2 if fable is True else 1)
 
 
 TYPES = {
