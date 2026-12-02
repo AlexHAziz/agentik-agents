@@ -1,0 +1,7 @@
+{
+  "schema_major": 1,
+  "schema_minor": 0,
+  "adapter": "text-worker",
+  "capabilities": ["start", "handoff"],
+  "executable": "worker.py"
+}

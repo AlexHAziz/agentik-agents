@@ -1,0 +1,21 @@
+{
+  "fixture_version": 1,
+  "kind": "synthetic",
+  "task_ref": "brief-01",
+  "notes": [
+    {
+      "id": "SYN-N1",
+      "text": "The museum opens at 09:00."
+    },
+    {
+      "id": "SYN-N2",
+      "text": "The west lift is unavailable during the morning tour."
+    }
+  ],
+  "expected": "A two-sentence brief states both facts and associates each one with its own note ID.",
+  "negative_cases": [
+    "Cite SYN-N2 for the opening time.",
+    "Change the opening time to 10:00.",
+    "Mention a visitor limit that neither note supplies."
+  ]
+}
