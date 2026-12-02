@@ -1,7 +1,7 @@
 """A fan-out's job: the JSON form, the short form, and the pick between them.
 
 design/21 item 10. Nothing here prints; a refusal is a JobError with a `code`
-and `fields` (seams section 2): job.shape, job.id, job.flag, job.type, job.tag. A tag (packet
+and `fields` (seams section 2): job.shape, job.id, job.flag, job.type, job.tag, job.fable. A tag (packet
 al7) has the id's pattern, which ends at the text's end, and may repeat across runs.
 """
 import binascii
@@ -24,13 +24,13 @@ KEYS = ("schema", "id", "budget_usd", "dirs", "shards", "max_shard_usd", "jobs",
 # The keys only a writing job holds (design/32 A4); `from` is `from_branch` on the Job.
 WRITE_KEYS = ("repo", "from")
 DEFAULT_FROM = "main"
-SHARD_KEYS = ("label", "type", "prompt")
+SHARD_KEYS = ("label", "type", "prompt", "fable")
 # The old fan-out's flags that the lane does not take, each refused by name.
 REFUSED = ("--model", "--out", "--claude-arg", "--phase", "--stagger-sec")
 VALUED = ("--budget-usd", "--profile", "--tasks", "--add-dir", "-j", "--jobs",
           "--max-shard-usd", "--timeout-sec", "--id", "--tag")
 
-Shard = collections.namedtuple("Shard", "label type prompt")
+Shard = collections.namedtuple("Shard", "label type prompt fable", defaults=(False,))
 Job = collections.namedtuple(
     "Job", "id budget_usd dirs shards max_shard_usd jobs timeout_sec tag repo from_branch",
     defaults=(None, None, None))
@@ -76,6 +76,11 @@ def _positive(obj, key, default):
     if value <= 0:
         raise _shape(key, "range")
     return value
+
+
+def _no_fable():
+    from apilane import types as _t
+    return _t.NO_FABLE
 
 
 def writes(kind):
@@ -142,7 +147,12 @@ def from_obj(obj, *, types=None):
         prompt = item.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip():
             raise _shape(where + ".prompt", "kind" if "prompt" in item else "missing")
-        shards.append(Shard(label, kind, prompt))
+        fable = item.get("fable", False)
+        if not isinstance(fable, bool):       # true or false, nothing else (al16 T3)
+            raise _shape(where + ".fable", "kind")
+        if fable and kind in _no_fable():
+            raise JobError("job.fable", type=kind)
+        shards.append(Shard(label, kind, prompt, fable))
     repo = from_branch = None
     if any(writes(s.type) for s in shards):
         if len(shards) != 1:

@@ -196,11 +196,11 @@ class TypesTest(unittest.TestCase):
     def test_three_types(self):
         # al9b: the read types, the three; `implement` writes (tests/test_al9b_implement.py)
         t = {n: ty for n, ty in mod("types").TYPES.items() if not ty.writes}
-        self.assertEqual(sorted(t), ["analyze", "explore", "review"])
+        self.assertEqual(sorted(t), ["analyze", "design", "explore", "review"])   # al16 T2
         for name, ty in t.items():
             self.assertEqual(ty.name, name)
             self.assertEqual(ty.tools, ("Read", "Grep", "Glob"))
-        self.assertEqual(t["review"].model, "claude-sonnet-5-5")
+        self.assertEqual(t["review"].model, "claude-opus-5-5")     # al16 T1
         self.assertEqual(t["explore"].model, "claude-sonnet-5-5")
         self.assertEqual(t["analyze"].model, "claude-opus-5-5")
         self.assertIsNotNone(t["review"].schema)
@@ -231,7 +231,7 @@ class TypesTest(unittest.TestCase):
         self.assertIn("investigating a codebase read-only", tmod.ROLES["explore"])
         self.assertIn("analyzing a system read-only", tmod.ROLES["analyze"])
         self.assertEqual(tmod.EFFORT, {"review": "medium", "explore": "low", "analyze": "high",
-                                       "implement": "high"})
+                                       "implement": "high", "design": "high"})
 
 
 class ArgvTest(World):

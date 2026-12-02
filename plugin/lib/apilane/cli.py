@@ -291,7 +291,9 @@ def job_obj(job):
     """The parsed job as its JSON form, its id and tag fixed: the child's stdin."""
     return {"schema": "agentik.fanout.job/1", "id": job.id, "tag": getattr(job, "tag", None),
             "budget_usd": job.budget_usd, "dirs": list(job.dirs),
-            "shards": [{"label": s.label, "type": s.type, "prompt": s.prompt} for s in job.shards],
+            "shards": [dict({"label": s.label, "type": s.type, "prompt": s.prompt},
+                            **({"fable": True} if getattr(s, "fable", False) is True else {}))
+                       for s in job.shards],
             "max_shard_usd": job.max_shard_usd, "jobs": job.jobs, "timeout_sec": job.timeout_sec,
             **({"repo": job.repo, "from": job.from_branch} if getattr(job, "repo", None) else {})}
 

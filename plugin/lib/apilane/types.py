@@ -1,8 +1,9 @@
 """The shard types: the old wrapper's three read-only profiles (design/21 item 3), and one
 writing type, `implement` (design/32 A1, G23).
 
-Each type's model is a row of the status tool's PRICES, the newest Sonnet for review, explore
-and implement and the newest Opus for analyze; a test fails a type the table does not price.
+Each type's model is a row of the status tool's PRICES, the newest Sonnet for explore and the
+newest Opus for review, analyze and implement (al16 T1); a test fails a type the table does not
+price.
 The three read types' role prompts and efforts are the old wrapper's, as they were. A type
 with `writes` edits one new git worktree of a repo the user file's `api.write_repos` lists,
 with Read and Edit and no shell, the two file tools the CLI offers under `--bare`, an Edit of
@@ -10,6 +11,9 @@ an empty `old_string` making a new file; the lane, never the agent, commits what
 branch of the job's id, and never pushes (apilane/write.py).
 """
 from collections import namedtuple
+
+OPUS = "claude-opus-5-5"        # the newest Opus in PRICES
+SONNET = "claude-sonnet-5-5"    # the newest Sonnet in PRICES
 
 Type = namedtuple("Type", "name model tools schema writes", defaults=(False,))
 
@@ -85,14 +89,43 @@ file under hooks/: the lane refuses the whole change if you do. Keep it to one c
 fifty lines. Do not commit; the lane commits what you wrote. End with a short summary of what
 changed and which test proves it.'''
 
-EFFORT = {"review": "medium", "explore": "low", "analyze": "high", "implement": "high"}
+# al16 T2: the design type, read-only like the three profiles.
+ROLES["design"] = '''You are producing a design read-only. Produce a design for the question asked,
+from the files you read: the problem as found, citing file:line; two or three options, each with
+its costs and risks; one recommendation, with its reason; what a test or a refuter should try
+against it; and what is not known. Do not edit anything and do not write code beyond a short
+sketch inside the design.''' + TOOL_LIMITS
+
+EFFORT = {"review": "medium", "explore": "low", "analyze": "high", "implement": "high",
+          "design": "high"}
 
 # The two file tools the CLI offers under --bare; --tools only narrows what it offers (al9c W1).
 WRITE_TOOLS = ("Read", "Edit")
 
+# al16 T3: a shard's request for Fable. `"fable": true` runs the shard on the newest Fable in
+# PRICES, at its type's effort or xhigh where that is high; explore stays on Sonnet. The model is
+# still decided by a closed key, never a free name, so each shard's price is known before the
+# budget is reserved, and the CLI holds its dollar ceiling at Fable's rates.
+FABLE = "claude-fable-5-2"      # the newest Fable in PRICES
+NO_FABLE = ("explore",)
+FABLE_EFFORT = {"high": "xhigh"}
+
+
+def model(name, fable=False):
+    """The model a shard of type `name` runs on, Fable when it asked for it."""
+    return FABLE if fable is True else TYPES[name].model
+
+
+def effort(name, fable=False):
+    """The effort a shard of type `name` runs at."""
+    base = EFFORT[name]
+    return FABLE_EFFORT.get(base, base) if fable is True else base
+
+
 TYPES = {
-    "review": Type("review", "claude-sonnet-5-5", TOOLS, FINDINGS_SCHEMA),
-    "explore": Type("explore", "claude-sonnet-5-5", TOOLS, None),
-    "analyze": Type("analyze", "claude-opus-5-5", TOOLS, None),
-    "implement": Type("implement", "claude-sonnet-5-5", WRITE_TOOLS, None, writes=True),
+    "review": Type("review", OPUS, TOOLS, FINDINGS_SCHEMA),
+    "explore": Type("explore", SONNET, TOOLS, None),
+    "analyze": Type("analyze", OPUS, TOOLS, None),
+    "implement": Type("implement", OPUS, WRITE_TOOLS, None, writes=True),
+    "design": Type("design", OPUS, TOOLS, None),
 }
