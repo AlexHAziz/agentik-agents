@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-NATIVE = Path(__file__).resolve().parents[2] / "plugin/lib/claude-agents"
+NATIVE = Path(__file__).resolve().parents[2] / "plugin/bin/agentik-agents"
 LIMIT = 1048576
 
 
@@ -41,7 +41,7 @@ def main():
                 result = summarize(f)
         else:
             with tempfile.TemporaryFile() as output:
-                subprocess.run([sys.executable,"-I","-B",str(NATIVE),"status","--all","--json"],
+                subprocess.run([str(NATIVE),"status","--all","--json"],
                                stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=20)
                 output.seek(0)
                 result = summarize(output)

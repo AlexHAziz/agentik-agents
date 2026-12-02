@@ -39,7 +39,7 @@ class Native(unittest.TestCase):
             # Use a fully synthetic session tree and an isolated native state directory.
             env = dict(os.environ, XDG_STATE_HOME=tmp, CLAUDE_AGENTS_SESSIONS_DIR=tmp+"/sessions",
                        CLAUDE_CONFIG_DIR=tmp+"/claude", HOME=tmp)
-            p = subprocess.run(PY+[ROOT/"plugin/lib/claude-agents","status","--all","--json"],
+            p = subprocess.run([ROOT/"plugin/bin/agentik-agents","status","--all","--json"],
                                env=env,capture_output=True,check=True)
             self.assertEqual(json.loads(p.stdout)["agents"],[])
             p = subprocess.run(PY+[OBSERVE],env=env,capture_output=True,check=True)
