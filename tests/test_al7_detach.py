@@ -411,15 +411,16 @@ class RefuseTest(Det):
 
     def test_refusals(self):
         self.refused(self.mkjob("r1", 1, (("c1", "explore"),)), want=messages.say("yes.need"))
-        self.refused(self.mkjob("r2", 2.5, (("c1", "explore"),)), "--yes",
-                     want="above the fan-out ceiling of $2.00")
-        ledger.reserve(self.roots, fanout="old", budget_usd=1.5, max_day_usd=3.0, session="s",
+        # al17 B2: the ceilings are soft, so each refusal is past 1.5 times its ceiling
+        self.refused(self.mkjob("r2", 3.01, (("c1", "explore"),)), "--yes",
+                     want="past the fan-out's hard bound of $3.00, 1.5 times its ceiling of $2.00")
+        ledger.reserve(self.roots, fanout="old", budget_usd=2.0, max_day_usd=3.0, session="s",
                        pid=dead_pid(), pid_started="x")
-        self.refused(self.mkjob("r3", 2, (("c1", "explore"),)), "--yes",
-                     want="passes the day's ceiling of $3.00")
+        self.refused(self.mkjob("r3", 2.51, (("c1", "explore"),)), "--yes",
+                     want="hard bound of $4.50, 1.5 times its ceiling of $3.00")
         self.write_config("api:\n  enabled: true\n  max_day_usd: 3\n")
-        self.refused(self.mkjob("r4", 2, (("c1", "explore"),)), "--yes",
-                     want="passes the day's ceiling of $3.00")   # no limit: no refusal of its own
+        self.refused(self.mkjob("r4", 2.51, (("c1", "explore"),)), "--yes",
+                     want="hard bound of $4.50, 1.5 times its ceiling of $3.00")   # no limit: no refusal of its own
         self.write_config("api:\n  enabled: true\n  console_limit_usd: 50\n  max_day_usd: 3\n")
         real = os.path.join(self.bin, "claude")
         os.rename(real, real + ".real")
@@ -535,16 +536,18 @@ class CeilingTest(Det):
                         and report.line(SESSION, self.roots)) or report.line(SESSION, self.roots)
         self.assertTrue(line.endswith("in 2 fan-outs"), line)
         starts = len(self.starts())
-        rc, out, err = self.detach(self.mkjob("cc", 1.5, (("j3", "explore"),)), "--yes")
-        self.assertEqual(rc, 2, err)
-        self.assertIn("passes the day's ceiling", err)
+        rc, out, err = self.detach(self.mkjob("cc", 2.51, (("j3", "explore"),)), "--yes")
+        self.assertEqual(rc, 2, err)      # al17 B2: past 1.5 times the day's $3
+        self.assertIn("passes the day's hard bound", err)
         self.assertEqual(len(self.starts()), starts)
         kill9(self.rec("ca", "start.json")["pid"])
         self.let_go()
         self.assertTrue(self.ended("cb"))
-        rc, out, err = self.detach(self.mkjob("cd", 2, (("j4", "explore"),)), "--yes")
-        self.assertEqual(rc, 2, err)
-        self.assertIn("passes the day's ceiling", err)
+        # al17 B2: the killed run counts whole, so $2 more passes the day's $3 and warns
+        rc, out, err = self.detach(self.mkjob("cd", 2, (("j4", "explore"),)), "--dry-run")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("passes the day's ceiling of $3.00; it runs, up to the hard bound of $4.50",
+                      out + err)
 
 
 class WaitTest(Det):

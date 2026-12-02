@@ -76,10 +76,16 @@ TEXTS = {
     "write.left": "worktree left: {worktree}; changed: {paths}",
     "step.writer": "  - agentik agents api probe: the writer's pass, owed while api.write_repos "
                    "lists a repo",
-    "budget.fanout": "%s: a budget of {budget_usd_text} is above the fan-out ceiling of "
-                     "{max_fanout_usd_text}. Nothing ran; lower the budget." % DOOR,
+    "budget.fanout": "%s: a budget of {budget_usd_text} is past the fan-out's hard bound of "
+                     "{hard_usd_text}, 1.5 times its ceiling of {max_fanout_usd_text}. Nothing ran; "
+                     "lower the budget." % DOOR,
     "budget.day": "%s: a budget of {budget_usd_text} on today's {day_sum_usd_text} passes the day's "
-                  "ceiling of {max_day_usd_text}. Nothing ran." % DOOR,
+                  "hard bound of {hard_usd_text}, 1.5 times its ceiling of {max_day_usd_text}. "
+                  "Nothing ran." % DOOR,
+    "soft.fanout": "warning: a budget of {budget_usd_text} is above the fan-out ceiling of "
+                   "{max_fanout_usd_text}; it runs, up to the hard bound of {hard_usd_text}",
+    "soft.day": "warning: a budget of {budget_usd_text} on today's {day_sum_usd_text} passes the "
+                "day's ceiling of {max_day_usd_text}; it runs, up to the hard bound of {hard_usd_text}",
     "id.used": "%s: the fan-out id {id} is already in the log for {day}. Nothing ran; give "
                "another id, or --tag for a name several runs share." % DOOR,
     "id.taken": "%s: the fan-out id {id} is taken: {path} holds a run of it. Nothing ran; give "
@@ -219,7 +225,7 @@ TEXTS = {
 
 def _texts(fields):
     out = dict(fields)
-    for k in ("budget_usd", "max_fanout_usd", "day_sum_usd", "max_day_usd", "spent_usd"):
+    for k in ("budget_usd", "max_fanout_usd", "day_sum_usd", "max_day_usd", "spent_usd", "hard_usd"):
         if k in fields:
             out[k + "_text"] = cents(fields[k])
     if "why" in fields:
@@ -254,6 +260,8 @@ def plan(p, lane):
             "%s %s to %s" % ({"budget_usd": "budget", "max_shard_usd": "max shard"}[k],
                              cents(v[0]), cents(v[1])) for k, v in sorted(raised.items()))
             + " (explore $5, the other types $10, a fable shard twice its type's)")
+    for w in p.get("warn") or []:
+        out.append("  " + say(w.get("code"), **{k: v for k, v in w.items() if k != "code"}))
     for i, s in enumerate(shards, 1):
         out.append("  %02d %-8s %-24s grant %s, ceiling %s  %s" % (
             i, s.get("type"), s.get("model"), cents(s.get("grant_usd")), cents(s.get("ceiling_usd")),

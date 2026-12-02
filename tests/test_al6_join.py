@@ -756,13 +756,14 @@ class KillTest(Lane):
         before, lines = len(self.starts()), len(self.log())
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, self.env):
-            rc = cli.main(["fanout", self.job("kill-2", 2, (("m1", "explore"),)), "--yes"],
+            rc = cli.main(["fanout", self.job("kill-2", 2.51, (("m1", "explore"),)), "--yes"],
                           roots=self.roots, stdout=out, stderr=err)
         self.assertEqual(rc, 2, err.getvalue())
         self.assertIn("$2.00", err.getvalue())
         # review 1, N5: the day refusal's own words, which no line naming the job's budget has
-        self.assertIn("agentik agents: a budget of $2.00 on today's $2.00 passes the day's "
-                      "ceiling of $3.00. Nothing ran.\n", err.getvalue())
+        self.assertIn("agentik agents: a budget of $2.51 on today's $2.00 passes the day's "
+                      "hard bound of $4.50, 1.5 times its ceiling of $3.00. Nothing ran.\n",
+                      err.getvalue())
         self.assertEqual(len(self.starts()), before)
         self.assertFalse(os.path.exists(os.path.join(self.records, "m1.json")))
         self.assertEqual(len(self.log()), lines)

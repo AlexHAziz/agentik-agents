@@ -185,9 +185,10 @@ def _prune(roots, lines, dt):
 
 
 def reserve(roots, *, fanout, budget_usd, max_day_usd, session, pid, pid_started,
-            now=None):
-    """Under the lock: refuse `id.used` or `budget.day`, else append the
-    reservation and sync it to disk before returning."""
+            now=None, soft=1.0, warn=None):
+    """Under the lock: refuse `id.used` or `budget.day`, the day held at `soft` times
+    `max_day_usd` (al17 B2), else append the reservation, with the plan's `warn` codes when
+    there are any, and sync it to disk before returning."""
     dt = utcnow(now)
     day = dt.strftime("%Y-%m-%d")
     with _locked(roots):
@@ -196,14 +197,18 @@ def reserve(roots, *, fanout, budget_usd, max_day_usd, session, pid, pid_started
             if x["kind"] == "reserve" and x["fanout"] == fanout:
                 raise LedgerError("id.used", id=fanout, day=x["day"])
         total = _sum(lines, day)[0]
-        if budget_usd + total > max_day_usd + 1e-9:
-            raise LedgerError("budget.day", budget_usd=budget_usd,
-                              day_sum_usd=total, max_day_usd=max_day_usd)
+        hard = round(max_day_usd * soft, 6)
+        if budget_usd + total > hard + 1e-9:
+            raise LedgerError("budget.day", budget_usd=budget_usd, day_sum_usd=total,
+                              max_day_usd=max_day_usd, hard_usd=hard)
         _prune(roots, lines, dt)
-        _append(roots, {"schema": SCHEMA, "kind": "reserve", "fanout": fanout,
-                        "day": day, "at": stamp(dt),
-                        "budget_usd": round(float(budget_usd), 6), "pid": pid,
-                        "pid_started": pid_started, "session": session})
+        line = {"schema": SCHEMA, "kind": "reserve", "fanout": fanout,
+                "day": day, "at": stamp(dt),
+                "budget_usd": round(float(budget_usd), 6), "pid": pid,
+                "pid_started": pid_started, "session": session}
+        if warn:
+            line["warn"] = list(warn)
+        _append(roots, line)
 
 
 def book(roots, *, fanout, run, type, model, state, cost_usd, estimated, now=None):

@@ -93,13 +93,23 @@ def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
         from apilane import wall
         check_dirs = wall.check_dirs
     dirs = list(check_dirs(list(job.dirs), home=roots.home))
-    if job.budget_usd > lane.max_fanout_usd + 1e-9:
+    from apilane.config import SOFT
+    warn = []       # al17 B2: past a ceiling warns, past SOFT times it refuses
+    hard = round(lane.max_fanout_usd * SOFT, 6)
+    if job.budget_usd > hard + 1e-9:
         raise FanoutError("budget.fanout", budget_usd=job.budget_usd,
-                          max_fanout_usd=lane.max_fanout_usd)
+                          max_fanout_usd=lane.max_fanout_usd, hard_usd=hard)
+    if job.budget_usd > lane.max_fanout_usd + 1e-9:
+        warn.append({"code": "soft.fanout", "budget_usd": job.budget_usd,
+                     "max_fanout_usd": lane.max_fanout_usd, "hard_usd": hard})
     day_sum = ledger.day(roots, now=now)["sum_usd"]
-    if job.budget_usd + day_sum > lane.max_day_usd + 1e-9:
+    hard = round(lane.max_day_usd * SOFT, 6)
+    if job.budget_usd + day_sum > hard + 1e-9:
         raise FanoutError("budget.day", budget_usd=job.budget_usd,
-                          day_sum_usd=day_sum, max_day_usd=lane.max_day_usd)
+                          day_sum_usd=day_sum, max_day_usd=lane.max_day_usd, hard_usd=hard)
+    if job.budget_usd + day_sum > lane.max_day_usd + 1e-9:
+        warn.append({"code": "soft.day", "budget_usd": job.budget_usd, "day_sum_usd": day_sum,
+                     "max_day_usd": lane.max_day_usd, "hard_usd": hard})
     if models is None:
         from apilane import types as _types
         models = {name: t.model for name, t in _types.TYPES.items()}
@@ -122,6 +132,8 @@ def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
         out["write"] = w
     if raised:
         out["raised"] = raised
+    if warn:
+        out["warn"] = warn
     return out
 
 
@@ -470,11 +482,13 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
         from apilane import run as _run
         run_shard = _run.run_shard
     pid_started = started(os.getpid())
+    from apilane.config import SOFT
+    warned = [w["code"] for w in p.get("warn") or []]
     ledger.reserve(roots, fanout=job.id, budget_usd=job.budget_usd,
                    max_day_usd=lane.max_day_usd, session=session, pid=os.getpid(),
-                   pid_started=pid_started, now=now)
+                   pid_started=pid_started, now=now, soft=SOFT, warn=warned)
     emit("reserved", fanout=job.id, budget_usd=job.budget_usd,
-         day_sum_usd=ledger.day(roots, now=now)["sum_usd"])
+         day_sum_usd=ledger.day(roots, now=now)["sum_usd"], **({"warn": warned} if warned else {}))
 
     state = _Run(job, lane, roots, session, emit, now, started, pid_started)
     slots = [_Slot(n, s, "%s-%02d" % (job.id, n), p["shards"][n - 1]["model"])

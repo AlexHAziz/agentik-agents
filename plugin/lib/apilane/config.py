@@ -21,6 +21,9 @@ DEFAULTS = Lane(False, 2.0, 10.0, None, None, None, ())
 KEYS = ("enabled", "max_fanout_usd", "max_day_usd", "console_limit_usd", "proxy", "ca_file",
         "write_repos")
 MONEY = ("max_fanout_usd", "max_day_usd", "console_limit_usd")
+# al17 B2: the two ceilings are soft: past one a job warns and runs, up to SOFT times it; past
+# that it is refused.
+SOFT = 1.5
 
 
 class ConfigFault(Exception):

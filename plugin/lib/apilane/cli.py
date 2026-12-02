@@ -233,7 +233,8 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
             runs.write(roots, job.id, "start.json", {
                 "schema": runs.START_SCHEMA, "id": job.id, "pid": pid,
                 "pid_started": parts.started(pid), "session": session if session else "none",
-                "tag": getattr(job, "tag", None), "budget_usd": job.budget_usd, "at": _stamp()})
+                "tag": getattr(job, "tag", None), "budget_usd": job.budget_usd, "at": _stamp(),
+                **({"warn": fields["warn"]} if fields.get("warn") else {})})
             err(messages.say("reserved", **fields))
         elif event in ("shard.start", "shard.end"):
             line = report.line(session, roots, alive=parts.alive)
