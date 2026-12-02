@@ -107,7 +107,8 @@ def build(shard, *, claude, dirs, ceiling_usd, run_dir, restricted=True):
             "--no-session-persistence"]
     if restricted:
         argv.append("--restricted")
-    argv += ["--model", t.model, "--effort", _types.EFFORT[t.name]]
+    fable = getattr(shard, "fable", False) is True      # al16 T3
+    argv += ["--model", _types.model(t.name, fable), "--effort", _types.effort(t.name, fable)]
     if t.schema is not None:
         argv += ["--json-schema", t.schema]
     argv += ["--append-system-prompt", _types.ROLES[t.name], "--print"]

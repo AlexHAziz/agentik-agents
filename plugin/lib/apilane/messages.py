@@ -56,6 +56,8 @@ TEXTS = {
                 % (DOOR, '"agentik agents fanout --help"'),
     "job.type": "%s: {type} is not a shard type; the types are review, explore and analyze. "
                 "Nothing ran." % DOOR,
+    "job.fable": "%s: a {type} shard runs on Sonnet for quick reads and takes no \"fable\"; ask "
+                 "for Fable on a review, analyze, design or implement shard. Nothing ran." % DOOR,
     "lane.off": "%s: the API lane is off in {config}. Nothing ran; %s lists the steps." % (DOOR, STATUS),
     # al9b: the writing type's refusals, each before anything is reserved
     "write.off": "%s: the writing type is off: {config} lists no repo under write_repos in its "

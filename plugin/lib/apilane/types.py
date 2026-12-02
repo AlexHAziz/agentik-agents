@@ -102,6 +102,26 @@ EFFORT = {"review": "medium", "explore": "low", "analyze": "high", "implement": 
 # The two file tools the CLI offers under --bare; --tools only narrows what it offers (al9c W1).
 WRITE_TOOLS = ("Read", "Edit")
 
+# al16 T3: a shard's request for Fable. `"fable": true` runs the shard on the newest Fable in
+# PRICES, at its type's effort or xhigh where that is high; explore stays on Sonnet. The model is
+# still decided by a closed key, never a free name, so each shard's price is known before the
+# budget is reserved, and the CLI holds its dollar ceiling at Fable's rates.
+FABLE = "claude-fable-5-2"      # the newest Fable in PRICES
+NO_FABLE = ("explore",)
+FABLE_EFFORT = {"high": "xhigh"}
+
+
+def model(name, fable=False):
+    """The model a shard of type `name` runs on, Fable when it asked for it."""
+    return FABLE if fable is True else TYPES[name].model
+
+
+def effort(name, fable=False):
+    """The effort a shard of type `name` runs at."""
+    base = EFFORT[name]
+    return FABLE_EFFORT.get(base, base) if fable is True else base
+
+
 TYPES = {
     "review": Type("review", OPUS, TOOLS, FINDINGS_SCHEMA),
     "explore": Type("explore", SONNET, TOOLS, None),

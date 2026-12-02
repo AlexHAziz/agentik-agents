@@ -84,7 +84,11 @@ def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
     for s in job.shards:
         grant = worst.reserve(asked)
         worst.settle(grant, grant)
-        shards.append({"label": s.label, "type": s.type, "model": models.get(s.type),
+        model = models.get(s.type)
+        if getattr(s, "fable", False) is True:      # al16 T3: the shard asked for Fable
+            from apilane import types as _types
+            model = _types.FABLE
+        shards.append({"label": s.label, "type": s.type, "model": model,
                        "grant_usd": round(grant, 6),
                        "ceiling_usd": round(grant / pools.OVERSHOOT, 6)})
     out = {"id": job.id, "budget_usd": job.budget_usd, "day_sum_usd": day_sum,

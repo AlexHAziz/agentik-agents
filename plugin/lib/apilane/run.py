@@ -136,6 +136,7 @@ def run_shard(shard, *, grant_usd, fanout, number, session, roots, lane, claude,
     if t is None:
         raise ValueError("type: not one of %s" % ", ".join(sorted(_types.TYPES)))
     dirs = list(dirs)
+    model = _types.model(t.name, getattr(shard, "fable", False) is True)    # al16 T3
     run_id = "%s-%02d" % (fanout, number)
     runs = os.path.join(roots.state, "runs")
     run_dir = os.path.join(runs, run_id)
@@ -149,7 +150,7 @@ def run_shard(shard, *, grant_usd, fanout, number, session, roots, lane, claude,
     walled = wrap(cmd, read=dirs, write=[run_dir] + ([tree] if tree else []), net="all",
                   home=roots.home)
     record = {"schema": SCHEMA, "id": run_id, "pid": None, "pid_started": None,
-              "type": t.name, "model": t.model, "label": shard.label, "session": session,
+              "type": t.name, "model": model, "label": shard.label, "session": session,
               "fanout": fanout, "grant_usd": grant_usd, "started": _now(), "state": "running"}
     if tree:
         record.update({k: write.get(k) for k in ("repo", "worktree", "branch", "from", "from_sha")})
@@ -159,7 +160,7 @@ def run_shard(shard, *, grant_usd, fanout, number, session, roots, lane, claude,
         record.update(state=state, rc=rc, ended=_now(), cost_usd=cost_usd)
         _write_json(run_json, record)
         return ShardResult(shard.label, t.name, state, cost_usd, estimated, result_path,
-                           reason, t.model)
+                           reason, model)
 
     secret = key()
     child_env = _env.build(key=secret, run_dir=run_dir, home=roots.home,
