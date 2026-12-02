@@ -53,8 +53,9 @@ HELP = (
     'type but explore may carry "fable": true, for work that is really complex: it then runs on '
     "Fable.\n"
     # al17 B5: the floors, the soft ceilings and the month
-    "A job under its floors is raised to them before it runs, with a line saying so, and never refused for them:\n"
-    "explore $5; review, analyze, design and implement $10; a shard with \"fable\": true twice its type's.\n"
+    "A job under its floors is raised to them before it runs, with a line saying so: a raise warns and is never refused,\n"
+    "past any bound. The floors: explore $5; review, analyze, design and implement $10;\n"
+    "a shard with \"fable\": true twice its type's. The bounds below judge the budget the job asked.\n"
     "The ceilings are soft: past api.max_fanout_usd ($20 unless set), or past api.max_day_usd ($50) with today's spend,\n"
     "a job warns and runs, up to 1.5 times the ceiling; past that it is refused. api.max_month_usd, when set, never\n"
     "refuses: fanout, api status and the band say when the month's spend passes its pace (the key times the share of\n"

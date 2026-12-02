@@ -175,8 +175,8 @@ def fanout(rest, roots, lane, parts, stdin, stdout, err, child=None):
         raise Usage()
     job = parts.parse(args, stdin=stdin)
     plan = parts.plan(job, lane=lane, roots=roots)
-    from apilane import fanout as _fanout
-    job = _fanout.floored(job)[0]       # what runs, and what a detached child is handed (al17 B1)
+    # the job as asked runs and is handed to a detached child: its plan raises it to its floors and
+    # judges the hard bounds on what it asked (al17 B1, review 1 F1)
     ends = None
     if detach:
         rounds, sec = runs.check_bound(job)
@@ -221,6 +221,12 @@ def fanout(rest, roots, lane, parts, stdin, stdout, err, child=None):
             runs.drop(roots, job.id, made)
 
 
+def _raised_usd(job):
+    """The budget the job runs with, raised to its floors (al17 B1)."""
+    from apilane import fanout as _fanout
+    return _fanout.floored(job)[0].budget_usd
+
+
 def _foreground(job, roots, lane, parts, stdout, err, as_json):
     from apilane import messages, report, runs
     session = session_id()
@@ -233,7 +239,7 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
             runs.write(roots, job.id, "start.json", {
                 "schema": runs.START_SCHEMA, "id": job.id, "pid": pid,
                 "pid_started": parts.started(pid), "session": session if session else "none",
-                "tag": getattr(job, "tag", None), "budget_usd": job.budget_usd, "at": _stamp(),
+                "tag": getattr(job, "tag", None), "budget_usd": _raised_usd(job), "at": _stamp(),
                 **({"warn": fields["warn"]} if fields.get("warn") else {})})
             err(messages.say("reserved", **fields))
         elif event in ("shard.start", "shard.end"):
@@ -315,6 +321,7 @@ def detach_run(job, roots, stdout, err, as_json, child=None, started=None):
     It records its child's pid and start time in child.json, and removes only the folder it made
     while that holds no start.json (R1-F2, F4)."""
     from apilane import messages, proc, runs
+    budget = _raised_usd(job)
     path, made = runs.make(roots, job.id)
     err(messages.say("detach.starting", id=job.id))
     log = os.path.join(path, "log.txt")
@@ -350,17 +357,17 @@ def detach_run(job, roots, stdout, err, as_json, child=None, started=None):
             if as_json:
                 stdout.write(json.dumps({"schema": "agentik.fanout/1", "id": job.id, "pid": kid.pid,
                                          "session": start.get("session"), "tag": getattr(job, "tag", None),
-                                         "budget_usd": job.budget_usd}) + "\n")
+                                         "budget_usd": budget}) + "\n")
             else:
                 stdout.write(job.id + "\n")
             stdout.flush()
-            err(messages.say("detach.done", id=job.id, pid=kid.pid, budget_usd=job.budget_usd))
+            err(messages.say("detach.done", id=job.id, pid=kid.pid, budget_usd=budget))
             return 0
         if done:
             text = _text(log).rstrip("\n")
             if any(l.get("kind") == "reserve" and l.get("pid") == kid.pid
                    for l in runs.usage(roots, job.id)):
-                err(messages.say("detach.lost", id=job.id, budget_usd=job.budget_usd))
+                err(messages.say("detach.lost", id=job.id, budget_usd=budget))
                 if text:
                     err(text)
                 return 1

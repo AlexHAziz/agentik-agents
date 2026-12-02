@@ -79,6 +79,24 @@ def floored(job):
     return job._replace(**{k: v[1] for k, v in raised.items()}), raised
 
 
+def asked_usd(job, raised):
+    """The budget the job asked, before its raise to its floors (review 1 F1)."""
+    return (raised or {}).get("budget_usd", [job.budget_usd])[0]
+
+
+def day_warn(budget, asked, day_sum, max_day, hard):
+    """[the day's warning] or []: `raise.day` where the raise alone takes the day past its hard
+    bound, else `soft.day` past its ceiling (al17 B2, review 1 F1)."""
+    fields = {"budget_usd": budget, "asked_usd": asked, "day_sum_usd": day_sum,
+              "max_day_usd": max_day, "hard_usd": hard}
+    if budget + day_sum > hard + 1e-9:
+        return [dict(fields, code="raise.day")]
+    if budget + day_sum > max_day + 1e-9:
+        fields.pop("asked_usd")
+        return [dict(fields, code="soft.day")]
+    return []
+
+
 def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
     """The dry run: refuse in R6's order, or return what would run. It starts
     nothing, opens no key, runs no probe, writes no file and makes no folder."""
@@ -94,22 +112,25 @@ def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
         check_dirs = wall.check_dirs
     dirs = list(check_dirs(list(job.dirs), home=roots.home))
     from apilane.config import SOFT
+    asked = asked_usd(job, raised)
     warn = []       # al17 B2: past a ceiling warns, past SOFT times it refuses
+    # review 1 F1: the hard bounds judge the budget as asked; a raise past one warns and runs
     hard = round(lane.max_fanout_usd * SOFT, 6)
-    if job.budget_usd > hard + 1e-9:
-        raise FanoutError("budget.fanout", budget_usd=job.budget_usd,
+    if asked > hard + 1e-9:
+        raise FanoutError("budget.fanout", budget_usd=asked,
                           max_fanout_usd=lane.max_fanout_usd, hard_usd=hard)
-    if job.budget_usd > lane.max_fanout_usd + 1e-9:
+    if job.budget_usd > hard + 1e-9:
+        warn.append({"code": "raise.fanout", "budget_usd": job.budget_usd, "asked_usd": asked,
+                     "max_fanout_usd": lane.max_fanout_usd, "hard_usd": hard})
+    elif job.budget_usd > lane.max_fanout_usd + 1e-9:
         warn.append({"code": "soft.fanout", "budget_usd": job.budget_usd,
                      "max_fanout_usd": lane.max_fanout_usd, "hard_usd": hard})
     day_sum = ledger.day(roots, now=now)["sum_usd"]
     hard = round(lane.max_day_usd * SOFT, 6)
-    if job.budget_usd + day_sum > hard + 1e-9:
-        raise FanoutError("budget.day", budget_usd=job.budget_usd,
+    if asked + day_sum > hard + 1e-9:
+        raise FanoutError("budget.day", budget_usd=asked,
                           day_sum_usd=day_sum, max_day_usd=lane.max_day_usd, hard_usd=hard)
-    if job.budget_usd + day_sum > lane.max_day_usd + 1e-9:
-        warn.append({"code": "soft.day", "budget_usd": job.budget_usd, "day_sum_usd": day_sum,
-                     "max_day_usd": lane.max_day_usd, "hard_usd": hard})
+    warn.extend(day_warn(job.budget_usd, asked, day_sum, lane.max_day_usd, hard))
     if models is None:
         from apilane import types as _types
         models = {name: t.model for name, t in _types.TYPES.items()}
@@ -489,6 +510,7 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
     from apilane.config import SOFT
     warned = [w["code"] for w in p.get("warn") or []]
     ledger.reserve(roots, fanout=job.id, budget_usd=job.budget_usd,
+                   asked_usd=asked_usd(job, p.get("raised")),
                    max_day_usd=lane.max_day_usd, session=session, pid=os.getpid(),
                    pid_started=pid_started, now=now, soft=SOFT, warn=warned,
                    max_month_usd=getattr(lane, "max_month_usd", None))

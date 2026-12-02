@@ -9,6 +9,7 @@ stand-in check_dirs, the ledger cases write a temp state folder. Nothing reads t
 root or user file.
 """
 import datetime
+import io
 import json
 import os
 import sys
@@ -400,7 +401,7 @@ class DocsTest(unittest.TestCase):
     def test_the_help_carries_the_figures(self):
         h = M.say("fanout.help")
         for words in ("explore $5; review, analyze, design and implement $10",
-                      'a shard with "fable": true twice its type\'s', "never refused for them",
+                      'a shard with "fable": true twice its type\'s', "a raise warns and is never refused",
                       "api.max_fanout_usd ($20 unless set)", "api.max_day_usd ($50)",
                       "up to 1.5 times the ceiling; past that it is refused",
                       "api.max_month_usd, when set, never\nrefuses", "passes its pace",
@@ -428,6 +429,109 @@ class DocsTest(unittest.TestCase):
         self.assertEqual(T.effort("review", True), "medium")
         with open(os.path.join(REPO, "design", "readme", "source.md")) as fh:
             self.assertEqual(fh.read(), text)
+
+
+# -- review 1: F1 to F4 ----------------------------------------------------------------------
+
+def cli_run(tmp, obj, ln, flags):
+    """`fanout JOB <flags>` through cli.fanout, the stub shard, no key, no claude: (rc, stdout,
+    stderr lines, roots)."""
+    from unittest import mock
+    from apilane import cli
+    roots = roots_in(tmp)
+
+    def run_(j, **kw):
+        kw.update(run_shard=fake_shard, wrap=lambda *a, **k: None, key=lambda: "k",
+                  ensure_probe=lambda c: {}, check_dirs=lambda d, home: list(d))
+        return F.run(j, **kw)
+
+    real = cli.Parts()
+    parts = pytypes.SimpleNamespace(
+        parse=real.parse, alive=lambda *a, **k: False, started=lambda pid: 1,
+        plan=lambda j, lane, roots: F.plan(j, lane=lane, roots=roots,
+                                           check_dirs=lambda d, home: list(d)),
+        find_claude=lambda: "/x/claude", run=run_, wrap=None, key_load=lambda r: "k",
+        probe_ensure=None, build_argv=None, build_env=None)
+    path = os.path.join(tmp, "job.json")
+    with open(path, "w") as fh:
+        json.dump(dict({"schema": J.SCHEMA, "id": "rv"}, **obj), fh)
+    out, errs = io.StringIO(), []
+    with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": ""}):
+        rc = cli.fanout([path] + list(flags), roots, ln, parts, io.StringIO(), out, errs.append)
+    return rc, out.getvalue(), errs, roots
+
+
+def reserve_warns(roots, fid):
+    with open(os.path.join(roots.state, "usage.jsonl")) as fh:
+        return [json.loads(l).get("warn") for l in fh
+                if '"reserve"' in l and '"%s"' % fid in l]
+
+
+def start_of(roots, fid):
+    from apilane import runs
+    return (runs.read(roots, fid) or {}).get("start") or {}
+
+
+class RaiseTest(unittest.TestCase):
+    """Review 1 F1, the coordinator's ruling: a floor raise never refuses; past a bound it warns."""
+
+    def test_defaults_four_reviews_at_a_dollar_run_with_the_warning(self):
+        from apilane import config
+        ln = config.DEFAULTS._replace(enabled=True)
+        j = job([sh("review", str(n)) for n in range(4)], 1.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = plan(tmp, j, ln=ln)
+            self.assertEqual((p["budget_usd"], [w["code"] for w in p["warn"]]), (40.0, ["raise.fanout"]))
+            text = M.plan(p, ln)
+            self.assertIn("  warning: raised to its floors, $40.00, past the fan-out's hard bound "
+                          "of $30.00", text)
+            self.assertEqual(text.count("warning"), 1)                  # one line, not two
+            self.assertLess(text.index("warning"), text.index("  01 review"))
+            rc, _out, errs, roots = cli_run(tmp, {"budget_usd": 1.0, "shards": [
+                sh("review", str(n)) for n in range(4)]}, ln, ["--yes"])
+            self.assertEqual(rc, 0)
+            said = "\n".join(errs)
+            self.assertIn("raised to its floors, $40.00, past the fan-out's hard bound of $30.00", said)
+            self.assertLess(said.index("past the fan-out's hard bound"), said.index("reserved"))
+            self.assertEqual(reserve_warns(roots, "rv"), [["raise.fanout"]])
+            self.assertEqual(start_of(roots, "rv").get("warn"), ["raise.fanout"])
+
+    def test_owner_ceilings_sixteen_reviews_at_a_dollar_run(self):
+        ln = lane(fanout=100.0, day=250.0)
+        j = job([sh("review", str(n)) for n in range(16)], 1.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = plan(tmp, j, ln=ln)
+            self.assertEqual([w["code"] for w in p["warn"]], ["raise.fanout"])
+            self.assertIn("raised to its floors, $160.00, past the fan-out's hard bound of $150.00",
+                          M.plan(p, ln))
+            r, seen = run(tmp, j, ln)
+            self.assertEqual((r.rc, r.budget_usd), (0, 160.0))
+            self.assertEqual(dict(seen)["reserved"]["warn"], ["raise.fanout"])
+            fab = job([sh("review", str(n), fable=True) for n in range(8)], 1.0, id="fab")
+            self.assertEqual(run(tmp, fab, ln)[0].rc, 0)               # $160 of fable reviews too
+
+    def test_the_day_judged_as_asked(self):
+        ln = lane(fanout=1000.0, day=20.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            seed_day(roots_in(tmp), 25.0)
+            p = plan(tmp, job([sh("review")], 1.0), ln)          # $1 on $25 fits $30; $10 does not
+            self.assertEqual([w["code"] for w in p["warn"]], ["raise.day"])
+            self.assertIn("raised to its floors, $10.00, on today's $25.00 past the day's hard bound "
+                          "of $30.00", M.plan(p, ln))
+            r, seen = run(tmp, job([sh("review")], 1.0), ln)
+            self.assertEqual(r.rc, 0)
+            self.assertIn("raise.day", dict(seen)["reserved"]["warn"])
+            code, fields = code_of(plan, tmp, job([sh("review")], 5.01, id="x"), ln)
+            self.assertEqual((code, fields["budget_usd"]), ("budget.day", 5.01))   # asked, past it
+
+    def test_asked_past_the_hard_bound_still_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, fields = code_of(plan, tmp, job([sh("review")] * 2, 30.01), lane(fanout=20.0))
+        self.assertEqual((code, fields["budget_usd"]), ("budget.fanout", 30.01))
+
+    def test_help_and_readme_say_a_raise_warns(self):
+        self.assertIn("a raise warns and is never refused,\npast any bound", M.say("fanout.help"))
+        self.assertIn("a raise warns and is never refused, past any bound", readme())
 
 
 if __name__ == "__main__":

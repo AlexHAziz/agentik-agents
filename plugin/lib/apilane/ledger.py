@@ -191,9 +191,10 @@ def _prune(roots, lines, dt):
 
 
 def reserve(roots, *, fanout, budget_usd, max_day_usd, session, pid, pid_started,
-            now=None, soft=1.0, warn=None, max_month_usd=None):
+            now=None, soft=1.0, warn=None, max_month_usd=None, asked_usd=None):
     """Under the lock: refuse `id.used` or `budget.day`, the day held at `soft` times
-    `max_day_usd` (al17 B2), else append the reservation, with the plan's `warn` codes when
+    `max_day_usd` (al17 B2) for the budget as asked (`asked_usd`, before a raise to the floors,
+    which never refuses: review 1 F1), else append the reservation, with the plan's `warn` codes when
     there are any, and sync it to disk before returning."""
     dt = utcnow(now)
     day = dt.strftime("%Y-%m-%d")
@@ -204,8 +205,9 @@ def reserve(roots, *, fanout, budget_usd, max_day_usd, session, pid, pid_started
                 raise LedgerError("id.used", id=fanout, day=x["day"])
         total = _sum(lines, day)[0]
         hard = round(max_day_usd * soft, 6)
-        if budget_usd + total > hard + 1e-9:
-            raise LedgerError("budget.day", budget_usd=budget_usd, day_sum_usd=total,
+        asked = budget_usd if asked_usd is None else asked_usd
+        if asked + total > hard + 1e-9:
+            raise LedgerError("budget.day", budget_usd=asked, day_sum_usd=total,
                               max_day_usd=max_day_usd, hard_usd=hard)
         _prune(roots, lines, dt)
         line = {"schema": SCHEMA, "kind": "reserve", "fanout": fanout,
