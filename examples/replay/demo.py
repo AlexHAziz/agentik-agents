@@ -1,4 +1,4 @@
-"""Show recorded WI-01 decisions alongside one newly verified synthetic file."""
+"""Show recorded WI-01 outcomes alongside one newly verified synthetic file."""
 import argparse
 import hashlib
 import json
