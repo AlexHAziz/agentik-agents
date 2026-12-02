@@ -1,0 +1,337 @@
+{
+  "id": "accepted",
+  "candidate_git_commit": "4244695b93870eb9ff7cc77d8c404454af18b09d",
+  "audit_sha256": "83a865efd173fbaecfd203e13ddb1300d1056f11a1026242d82aa7c6e88f1be0",
+  "recorded_assertions": [
+    {
+      "ordinal": 1,
+      "passed": true
+    },
+    {
+      "ordinal": 2,
+      "passed": true
+    },
+    {
+      "ordinal": 3,
+      "passed": true
+    },
+    {
+      "ordinal": 4,
+      "passed": true
+    },
+    {
+      "ordinal": 5,
+      "passed": true
+    },
+    {
+      "ordinal": 6,
+      "passed": true
+    },
+    {
+      "ordinal": 7,
+      "passed": true
+    },
+    {
+      "ordinal": 8,
+      "passed": true
+    },
+    {
+      "ordinal": 9,
+      "passed": true
+    },
+    {
+      "ordinal": 10,
+      "passed": true
+    },
+    {
+      "ordinal": 11,
+      "passed": true
+    },
+    {
+      "ordinal": 12,
+      "passed": true
+    },
+    {
+      "ordinal": 13,
+      "passed": true
+    },
+    {
+      "ordinal": 14,
+      "passed": true
+    },
+    {
+      "ordinal": 15,
+      "passed": true
+    },
+    {
+      "ordinal": 16,
+      "passed": true
+    },
+    {
+      "ordinal": 17,
+      "passed": true
+    },
+    {
+      "ordinal": 18,
+      "passed": true
+    },
+    {
+      "ordinal": 19,
+      "passed": true
+    },
+    {
+      "ordinal": 20,
+      "passed": true
+    },
+    {
+      "ordinal": 21,
+      "passed": true
+    },
+    {
+      "ordinal": 22,
+      "passed": true
+    },
+    {
+      "ordinal": 23,
+      "passed": true
+    },
+    {
+      "ordinal": 24,
+      "passed": true
+    },
+    {
+      "ordinal": 25,
+      "passed": true
+    },
+    {
+      "ordinal": 26,
+      "passed": true
+    },
+    {
+      "ordinal": 27,
+      "passed": true
+    },
+    {
+      "ordinal": 28,
+      "passed": true
+    },
+    {
+      "ordinal": 29,
+      "passed": true
+    },
+    {
+      "ordinal": 30,
+      "passed": true
+    },
+    {
+      "ordinal": 31,
+      "passed": true
+    },
+    {
+      "ordinal": 32,
+      "passed": true
+    },
+    {
+      "ordinal": 33,
+      "passed": true
+    },
+    {
+      "ordinal": 34,
+      "passed": true
+    },
+    {
+      "ordinal": 35,
+      "passed": true
+    },
+    {
+      "ordinal": 36,
+      "passed": true
+    },
+    {
+      "ordinal": 37,
+      "passed": true
+    },
+    {
+      "ordinal": 38,
+      "passed": true
+    },
+    {
+      "ordinal": 39,
+      "passed": true
+    },
+    {
+      "ordinal": 40,
+      "passed": true
+    },
+    {
+      "ordinal": 41,
+      "passed": true
+    },
+    {
+      "ordinal": 42,
+      "passed": true
+    },
+    {
+      "ordinal": 43,
+      "passed": true
+    },
+    {
+      "ordinal": 44,
+      "passed": true
+    },
+    {
+      "ordinal": 45,
+      "passed": true
+    },
+    {
+      "ordinal": 46,
+      "passed": true
+    },
+    {
+      "ordinal": 47,
+      "passed": true
+    },
+    {
+      "ordinal": 48,
+      "passed": true
+    },
+    {
+      "ordinal": 49,
+      "passed": true
+    },
+    {
+      "ordinal": 50,
+      "passed": true
+    },
+    {
+      "ordinal": 51,
+      "passed": true
+    },
+    {
+      "ordinal": 52,
+      "passed": true
+    },
+    {
+      "ordinal": 53,
+      "passed": true
+    },
+    {
+      "ordinal": 54,
+      "passed": true
+    },
+    {
+      "ordinal": 55,
+      "passed": true
+    },
+    {
+      "ordinal": 56,
+      "passed": true
+    },
+    {
+      "ordinal": 57,
+      "passed": true
+    },
+    {
+      "ordinal": 58,
+      "passed": true
+    },
+    {
+      "ordinal": 59,
+      "passed": true
+    },
+    {
+      "ordinal": 60,
+      "passed": true
+    },
+    {
+      "ordinal": 61,
+      "passed": true
+    },
+    {
+      "ordinal": 62,
+      "passed": true
+    },
+    {
+      "ordinal": 63,
+      "passed": true
+    },
+    {
+      "ordinal": 64,
+      "passed": true
+    },
+    {
+      "ordinal": 65,
+      "passed": true
+    },
+    {
+      "ordinal": 66,
+      "passed": true
+    },
+    {
+      "ordinal": 67,
+      "passed": true
+    },
+    {
+      "ordinal": 68,
+      "passed": true
+    },
+    {
+      "ordinal": 69,
+      "passed": true
+    },
+    {
+      "ordinal": 70,
+      "passed": true
+    },
+    {
+      "ordinal": 71,
+      "passed": true
+    },
+    {
+      "ordinal": 72,
+      "passed": true
+    },
+    {
+      "ordinal": 73,
+      "passed": true
+    },
+    {
+      "ordinal": 74,
+      "passed": true
+    },
+    {
+      "ordinal": 75,
+      "passed": true
+    },
+    {
+      "ordinal": 76,
+      "passed": true
+    },
+    {
+      "ordinal": 77,
+      "passed": true
+    },
+    {
+      "ordinal": 78,
+      "passed": true
+    },
+    {
+      "ordinal": 79,
+      "passed": true
+    }
+  ],
+  "assertions_total": 79,
+  "assertions_failed": 0,
+  "worker_receipt": {
+    "sha256": "c5a70087f3a8acfeaee5df757dd2158d70cd8e1fef6ed7528390e30c1cc9d121",
+    "status": "PASS",
+    "case_groups": 11,
+    "commit": "4244695b93870eb9ff7cc77d8c404454af18b09d"
+  },
+  "independent_receipt": {
+    "sha256": "22e2d1d112dee00ad3a32e947e377b11e83b8c311f259aa7b33d697cfc5c646c",
+    "status": "PASS",
+    "case_groups": 11,
+    "commit": "4244695b93870eb9ff7cc77d8c404454af18b09d"
+  }
+}

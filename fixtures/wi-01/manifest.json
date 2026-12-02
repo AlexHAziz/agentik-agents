@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "kind": "historical-replay",
+  "cases": {
+    "rejected": {
+      "fixture_sha256": "c6603cf088c00c48f64ce474efa7389fa0223e0577f6d7d87e65076e475d3e01",
+      "audit_sha256": "406c4e90c89e2b51ef5618b6f300cd5aff7b1712c85ee0fe800ad05a8ac69e38",
+      "candidate_git_commit": "b8a41bacc3b08b1bad40141f0de56b1ca7607b60",
+      "source_kind": "independent WI-01 assertion audit",
+      "assertions_total": 63,
+      "assertions_failed": 23
+    },
+    "accepted": {
+      "fixture_sha256": "c6177330041b6a8cb0239b98dda9ec0d6bf8ce17b384b9dbf2eae7569911084b",
+      "audit_sha256": "83a865efd173fbaecfd203e13ddb1300d1056f11a1026242d82aa7c6e88f1be0",
+      "candidate_git_commit": "4244695b93870eb9ff7cc77d8c404454af18b09d",
+      "source_kind": "independent WI-01 assertion audit",
+      "assertions_total": 79,
+      "assertions_failed": 0
+    }
+  }
+}

@@ -1,0 +1,2 @@
+# Historical fixture digests cover the exact bytes on every platform.
+*.json -text
