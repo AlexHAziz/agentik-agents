@@ -135,10 +135,11 @@ def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
         from apilane import types as _types
         models = {name: t.model for name, t in _types.TYPES.items()}
     worst = pools.BudgetPool(job.budget_usd)
-    asks = pools.wants(job.max_shard_usd, job.budget_usd, _floors(job))
+    floors = _floors(job)
+    asks = pools.wants(job.max_shard_usd, job.budget_usd, floors)
     shards = []
-    for s, asked in zip(job.shards, asks):
-        grant = worst.reserve(asked)
+    for n, (s, asked) in enumerate(zip(job.shards, asks)):
+        grant = worst.reserve(pools.capped(asked, worst.available, sum(floors[n + 1:]), floors[n]))
         worst.settle(grant, grant)
         model = models.get(s.type)
         if getattr(s, "fable", False) is True:      # al16 T3: the shard asked for Fable
@@ -362,15 +363,17 @@ class _Run(object):
     def go(self, slots, run_shard, kwargs):
         self.slots = slots
         job = self.job
-        asks = pools.wants(job.max_shard_usd, job.budget_usd, _floors(job))
+        floors = _floors(job)
+        asks = pools.wants(job.max_shard_usd, job.budget_usd, floors)
         with self.cond:
             self.write_live()
-        for slot, asked in zip(slots, asks):
+        for n, (slot, asked) in enumerate(zip(slots, asks)):
             self.wait(lambda: sum(1 for s in slots if s.state == "running") < job.jobs)
             if self.stop.is_set():
                 break
             free = self.pool.available
-            grant = self.pool.reserve(asked)
+            # the shards after this one keep their floors (review 1 F2)
+            grant = self.pool.reserve(pools.capped(asked, free, sum(floors[n + 1:]), floors[n]))
             if not grant:
                 result = ShardResult(slot.shard.label, slot.shard.type, "skipped", 0.0,
                                      False, None, pools.skip_reason(asked, free),

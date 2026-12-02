@@ -72,6 +72,12 @@ def wants(max_shard_usd, budget_usd, floors):
     return [budget_usd * f / total for f in floors]
 
 
+def capped(asked, free, held, floor):
+    """A shard's ask less what the shards after it hold for their floors (`held`), never below
+    its own floor (review 1 F2): with `max_shard_usd` given, a budget at or above the floors' sum
+    still grants every shard at least its floor."""
+    return min(asked, max(free - held, floor))
+
 def skip_reason(asked, free):
     """Why a shard the pool would not fund is skipped: `floor` when its own
     ask is under the floor, else `budget`, the pool having too little left."""

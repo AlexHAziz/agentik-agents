@@ -534,5 +534,46 @@ class RaiseTest(unittest.TestCase):
         self.assertIn("a raise warns and is never refused, past any bound", readme())
 
 
+class ShardFloorTest(unittest.TestCase):
+    """Review 1 F2: with max_shard_usd given, every shard is granted at least its floor."""
+
+    def grants(self, shards, budget, max_shard):
+        """(the plan's grants, the run's): the run's are the pool's last reserves, the plan's
+        worst case coming first."""
+        from unittest import mock
+        j = job(shards, budget, max_shard_usd=max_shard)
+        granted = []
+        orig = F.pools.BudgetPool.reserve
+
+        def spy(pool, want):
+            g = orig(pool, want)
+            granted.append(round(g, 6))
+            return g
+        with tempfile.TemporaryDirectory() as tmp:
+            p = plan(tmp, j)
+            with mock.patch.object(F.pools.BudgetPool, "reserve", spy):
+                r, _seen = run(tmp, j, lane())
+        self.assertEqual(r.rc, 0)
+        return [s["grant_usd"] for s in p["shards"]], granted[-len(shards):]
+
+    def test_two_explores_under_max_shard(self):
+        planned, ran = self.grants([sh("explore", "a"), sh("explore", "b")], 1.0, 8.0)
+        self.assertEqual(planned, [5.0, 5.0])
+        self.assertEqual(ran, [5.0, 5.0])
+
+    def test_explore_and_review(self):
+        for max_shard in (10.0, 6.0):
+            with self.subTest(max_shard=max_shard):
+                planned, ran = self.grants([sh("explore", "a"), sh("review", "b")], 1.0, max_shard)
+                self.assertEqual(planned, [5.0, 10.0])
+                self.assertEqual(ran, [5.0, 10.0])
+
+    def test_room_above_the_floors_still_goes_to_max_shard(self):
+        planned, _ran = self.grants([sh("explore", "a"), sh("explore", "b")], 30.0, 20.0)
+        self.assertEqual(planned, [20.0, 10.0])
+        planned, _ran = self.grants([sh("explore", "a"), sh("design", "b", fable=True)], 25.0, 20.0)
+        self.assertEqual(planned, [5.0, 20.0])
+
+
 if __name__ == "__main__":
     unittest.main()
