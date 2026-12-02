@@ -115,6 +115,7 @@ SUMMARIES = {
     "api.enabled": "Whether the API lane is on: its fan-out of read-only agents billed to a key.",
     "api.max_fanout_usd": "The most one fan-out may spend, in US dollars.",
     "api.max_day_usd": "The most the lane's fan-outs may spend in one day, in US dollars.",
+    "api.max_month_usd": "The month's API spend you expect, in US dollars: passing its pace, 80% or 100% is said, never refused.",
     "api.console_limit_usd": "The spend limit set in the key's console, in US dollars, as you state it.",
     "api.proxy": "The proxy each agent's requests go through, if any.",
     "api.ca_file": "A certificate file each agent trusts beside the system's, if any.",

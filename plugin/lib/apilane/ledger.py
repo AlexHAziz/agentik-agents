@@ -125,6 +125,11 @@ def _sum(lines, day):
     return round(total, 6), round(settled, 6), round(held, 6), unsettled
 
 
+def _month_sum(lines, month):
+    days = sorted({x["day"] for x in lines if x["kind"] == "reserve" and x["day"][:7] == month})
+    return round(sum(_sum(lines, d)[0] for d in days), 6)
+
+
 def _mkdir(roots):
     os.makedirs(roots.state, mode=0o700, exist_ok=True)
     os.chmod(roots.state, 0o700)
@@ -166,8 +171,9 @@ def _append(roots, obj):
 
 
 def _prune(roots, lines, dt):
-    """Drop lines older than KEEP_DAYS, by one rename. Returns what is kept."""
-    cutoff = (dt - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
+    """Drop lines older than KEEP_DAYS and than the calendar month (al17 B3), by one rename.
+    Returns what is kept."""
+    cutoff = min((dt - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d"), dt.strftime("%Y-%m-01"))
     kept = [x for x in lines if x["at"][:10] >= cutoff]
     if len(kept) == len(lines):
         return lines
@@ -242,6 +248,14 @@ def settle(roots, *, fanout, spent_usd, now=None):
         _append(roots, {"schema": SCHEMA, "kind": "settle", "fanout": fanout,
                         "day": day, "at": stamp(dt),
                         "spent_usd": round(float(spent_usd), 6)})
+
+
+def month(roots, *, now=None):
+    """The UTC month's sum, each of its days by the day's rule (al17 B3). Writes nothing."""
+    name = utcnow(now).strftime("%Y-%m")
+    with _locked(roots, create=False):
+        lines = _read(roots)
+    return {"month": name, "sum_usd": _month_sum(lines, name)}
 
 
 def day(roots, *, now=None):

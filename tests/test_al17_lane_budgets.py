@@ -213,5 +213,106 @@ class SoftTest(unittest.TestCase):
         self.assertEqual((code, fields["hard_usd"]), ("budget.day", 30.0))
 
 
+# -- B3: the month ---------------------------------------------------------------------------
+
+MID = datetime.datetime(2026, 12, 16, tzinfo=datetime.timezone.utc)    # 15 of 31 days gone
+
+
+def seed_at(roots, usd, fid, now=MID):
+    from apilane import ledger
+    ledger.reserve(roots, fanout=fid, budget_usd=usd, max_day_usd=1e6, session="none", pid=1,
+                   pid_started=1, now=now)
+
+
+def codes(p):
+    return [(m["code"], m.get("level")) for m in p.get("month", [])]
+
+
+class MonthTest(unittest.TestCase):
+    KEY = 3100.0        # its pace on MID is $1,500
+
+    def test_the_key_parsed_and_a_non_money_value_refused(self):
+        from apilane import config
+        with tempfile.TemporaryDirectory() as tmp:
+            r = roots_in(tmp)
+            os.makedirs(os.path.dirname(r.config))
+            with open(r.config, "w") as fh:
+                fh.write("api:\n  enabled: true\n  max_month_usd: 5500\n")
+            self.assertEqual(config.lane(r).max_month_usd, 5500.0)
+            self.assertIsNone(config.DEFAULTS.max_month_usd)
+            for bad in ("lots", "0", "-5", "true"):
+                with open(r.config, "w") as fh:
+                    fh.write("api:\n  enabled: true\n  max_month_usd: %s\n" % bad)
+                code, fields = code_of(config.lane, r)
+                self.assertEqual((code, fields["why"]), (
+                    "config.fault", "api.max_month_usd is a number of dollars above 0"), bad)
+
+    def test_under_pace_silent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seed_at(roots_in(tmp), 1500.0, "a")
+            p = plan(tmp, job([sh("explore")], 5.0), lane(day=1e6, month=self.KEY), now=MID)
+        self.assertEqual(codes(p), [])
+        self.assertNotIn("note:", M.plan(p, lane()))
+
+    def test_over_pace_warns_each_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seed_at(roots_in(tmp), 1500.01, "a")
+            p = plan(tmp, job([sh("explore")], 5.0), lane(day=1e6, month=self.KEY), now=MID)
+            self.assertEqual(codes(p), [("month.pace", None)])
+            self.assertIn("  note: this month's API spend, $1500.01, is past its pace of "
+                          "$1500.00 ($3100.00 a month, 48% of it gone)", M.plan(p, lane()))
+            again = plan(tmp, job([sh("explore")], 5.0), lane(day=1e6, month=self.KEY), now=MID)
+            self.assertEqual(codes(again), [("month.pace", None)])
+        self.assertEqual(codes(plan_none(month=None)), [])
+
+    def test_80_and_100_once_a_day(self):
+        from apilane import month
+        ln = lane(fanout=1e6, day=1e6, month=self.KEY)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = roots_in(tmp)
+            seed_at(r, 2480.0, "a")                         # 80% of $3,100
+            p = plan(tmp, job([sh("explore")], 5.0), ln, now=MID)
+            self.assertEqual(codes(p), [("month.pace", None), ("month.level", 80)])
+            self.assertIn("has passed 80% of its $3100.00", M.plan(p, ln))
+            self.assertEqual(codes(plan(tmp, job([sh("explore")], 5.0), ln, now=MID)),
+                             codes(p))                       # a dry run marks nothing
+            month.mark(r, [80], now=MID)                      # what a run does once reserved
+            self.assertEqual(codes(plan(tmp, job([sh("explore")], 5.0), ln, now=MID)),
+                             [("month.pace", None)])
+            seed_at(r, 620.0, "b")                           # 100%
+            self.assertEqual(codes(plan(tmp, job([sh("explore")], 5.0), ln, now=MID)),
+                             [("month.pace", None), ("month.level", 100)])
+            month.mark(r, [100], now=MID)
+            self.assertEqual(codes(plan(tmp, job([sh("explore")], 5.0), ln, now=MID)),
+                             [("month.pace", None)])
+            nxt = MID + datetime.timedelta(days=1)          # the next day says both again
+            self.assertEqual([c for c in codes(plan(tmp, job([sh("explore")], 5.0), ln, now=nxt))
+                              if c[0] == "month.level"], [("month.level", 80), ("month.level", 100)])
+
+    def test_a_run_marks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = roots_in(tmp)
+            seed_at(r, 2480.0, "a", now=None)
+            ln = lane(fanout=1e6, day=1e6, month=10.0)
+            self.assertEqual(run(tmp, job([sh("explore")], 5.0), ln)[0].rc, 0)
+            p = plan(tmp, job([sh("explore")], 5.0, id="b"), ln)
+        self.assertNotIn("month.level", [c for c, _l in codes(p)])
+
+    def test_the_ledger_keeps_the_month(self):
+        from apilane import ledger
+        with tempfile.TemporaryDirectory() as tmp:
+            r = roots_in(tmp)
+            seed_at(r, 7.0, "early", now=datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc))
+            seed_at(r, 3.0, "late", now=datetime.datetime(2026, 12, 30, tzinfo=datetime.timezone.utc))
+            m = ledger.month(r, now=datetime.datetime(2026, 12, 30, tzinfo=datetime.timezone.utc))
+        self.assertEqual(m, {"month": "2026-12", "sum_usd": 10.0})
+
+
+def plan_none(month):
+    with tempfile.TemporaryDirectory() as tmp:
+        seed_at(roots_in(tmp), 3000.0, "a")
+        return plan(tmp, job([sh("explore")], 5.0), lane(day=1e6, month=month), now=MID)
+
+
 if __name__ == "__main__":
     unittest.main()

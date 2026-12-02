@@ -670,6 +670,13 @@ def status(roots, lane, parts, *, as_json=False):
         if not isinstance(getattr(e, "code", None), str):
             raise
         day, day_fault = None, messages.say(e.code, **(getattr(e, "fields", None) or {}))
+    month = None        # al17 B3: the month against its key, said each time here, never marked
+    if getattr(lane, "max_month_usd", None) is not None and not day_fault:
+        from apilane import ledger, month as _month
+        try:
+            month = _month.standing(ledger.month(roots)["sum_usd"], lane.max_month_usd)
+        except ledger.LedgerError:
+            month = None
     gated, gates = _gated(roots)
     running = len(report.rows(roots, alive=parts.alive))
     live = _live(roots)
@@ -694,7 +701,7 @@ def status(roots, lane, parts, *, as_json=False):
                            "key": key, "probe": probe, "console_limit_usd": lane.console_limit_usd,
                            "max_fanout_usd": lane.max_fanout_usd, "max_day_usd": lane.max_day_usd,
                            "day": day, "day_fault": day_fault, "running": running, "live": live,
-                           "gated": gated, "steps_left": len(steps)})
+                           "gated": gated, "steps_left": len(steps), "month": month})
     out = []
     if steps:
         out += [messages.say("first.run"), "Steps left:"] + steps
@@ -721,6 +728,10 @@ def status(roots, lane, parts, *, as_json=False):
         for u in (day or {}).get("unsettled") or []:
             out.append("reserved, no settle: %s %s, pid %s" % (
                 u.get("fanout"), messages.cents(u.get("budget_usd")), u.get("pid")))
+    if month:
+        out.append("month:     %s of %s; its pace today %s%s" % (
+            messages.cents(month["spent_usd"]), messages.cents(month["max_month_usd"]),
+            messages.cents(month["pace_usd"]), ", over its pace" if month["over_pace"] else ""))
     for f in live:
         out.append("live fan-out: %s, pid %s" % (f["fanout"], f["pid"]))
     if not gated:

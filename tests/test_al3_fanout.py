@@ -465,7 +465,8 @@ class LedgerTest(Base):
         self.assertFalse(os.path.exists(self.roots.state))
 
     def test_old_lines_leave_at_a_reservation(self):
-        reserve(self.roots, "old", 1.0, now=DAY - timedelta(days=8))
+        # al17 B3: the ledger keeps the calendar month too, so "old" is of the month before
+        reserve(self.roots, "old", 1.0, now=DAY - timedelta(days=13))
         reserve(self.roots, "new", 1.0)
         self.assertEqual([x["fanout"] for x in log_lines(self.roots)], ["new"])
 

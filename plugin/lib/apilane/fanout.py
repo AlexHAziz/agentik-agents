@@ -134,6 +134,10 @@ def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
         out["raised"] = raised
     if warn:
         out["warn"] = warn
+    from apilane import month as _month
+    said = _month.notices(roots, lane, now=now)     # al17 B3: read here, marked by a run
+    if said:
+        out["month"] = [dict(f, code=c) for c, f in said]
     return out
 
 
@@ -487,6 +491,8 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
     ledger.reserve(roots, fanout=job.id, budget_usd=job.budget_usd,
                    max_day_usd=lane.max_day_usd, session=session, pid=os.getpid(),
                    pid_started=pid_started, now=now, soft=SOFT, warn=warned)
+    from apilane import month as _month
+    _month.mark(roots, [m["level"] for m in p.get("month") or [] if "level" in m], now=now)
     emit("reserved", fanout=job.id, budget_usd=job.budget_usd,
          day_sum_usd=ledger.day(roots, now=now)["sum_usd"], **({"warn": warned} if warned else {}))
 
