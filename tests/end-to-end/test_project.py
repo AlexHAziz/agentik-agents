@@ -54,3 +54,17 @@ class Project(unittest.TestCase):
                   "--expected-sha256","0"*64)
         exe.write_text("#!/bin/sh\nexit 1\n")
         self.call("dispatch",*ids,"--inputs",path,expected=2)
+
+    def test_relative_rules_and_linked_parent(self):
+        path = Path(self.temp.name)
+        alias = path/"parent-alias"
+        alias.symlink_to(path.resolve(), target_is_directory=True)
+        self.root = alias/"private"
+        self.call("init")
+        self.call("register","--adapter","openhands")
+        self.call("opt-in")
+        import os
+        rules = os.path.relpath(self.rules, Path.cwd())
+        started = self.call("begin","--adapter","openhands","--run-id","r1","--attempt-id","a1",
+                            "--expected-sha256","0"*64,"--path","result","--rules",rules)
+        self.assertEqual(started["status"],"intent")

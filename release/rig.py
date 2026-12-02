@@ -140,7 +140,8 @@ def operate(args):
                 registration=db.execute("SELECT 1 FROM registrations WHERE project=? AND adapter=?",(args.project,args.adapter)).fetchone()
             if not registration:
                 raise ValueError("unregistered_adapter")
-            rules=scoped.checker.read_file(args.rules,32768)
+            rule_path=args.rules.parent.resolve(strict=True)/args.rules.name
+            rules=scoped.checker.read_file(rule_path,32768)
             if not rules:
                 raise ValueError("empty_rules")
             keys=(args.project,args.run_id,args.attempt_id)
@@ -243,8 +244,8 @@ def main():
         if op=="handoff":
             cmd.add_argument("--seq",required=True,type=int)
     args=p.parse_args()
-    args.root=args.root.absolute()
     try:
+        args.root=args.root.parent.resolve(strict=True)/args.root.name
         result=operate(args)
     except (OSError,ValueError,TypeError,KeyError,sqlite3.Error,subprocess.SubprocessError):
         print(json.dumps({"status":"BLOCKED","reason":"invalid_or_fenced_request"}))
