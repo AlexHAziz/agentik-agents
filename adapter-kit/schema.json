@@ -1,0 +1,304 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Adapter v1 protocol records",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "schema_major",
+        "schema_minor",
+        "adapter",
+        "capabilities",
+        "executable"
+      ],
+      "properties": {
+        "schema_major": {
+          "const": 1
+        },
+        "schema_minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "adapter": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "start",
+              "observe",
+              "resume",
+              "cancel",
+              "handoff"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "executable": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "schema_major",
+        "schema_minor",
+        "adapter",
+        "operation",
+        "run_id",
+        "attempt_id",
+        "input_dir",
+        "output_dir"
+      ],
+      "properties": {
+        "schema_major": {
+          "const": 1
+        },
+        "schema_minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "adapter": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "operation": {
+          "enum": [
+            "start",
+            "observe",
+            "resume",
+            "cancel",
+            "handoff"
+          ]
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "attempt_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "input_dir": {
+          "type": "string"
+        },
+        "output_dir": {
+          "type": "string"
+        },
+        "rules": {
+          "type": "object",
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "schema_major",
+        "class",
+        "type",
+        "run_id",
+        "attempt_id"
+      ],
+      "properties": {
+        "schema_major": {
+          "const": 1
+        },
+        "class": {
+          "enum": [
+            "terminal",
+            "advisory"
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "attempt_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "terminal"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "candidate_ready",
+                  "cancelled",
+                  "observed",
+                  "handoff",
+                  "error"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "candidate_ready"
+              },
+              "class": {
+                "const": "terminal"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "candidate"
+            ],
+            "properties": {
+              "candidate": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "path",
+                      "kind",
+                      "sha256"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "file"
+                      },
+                      "sha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "path",
+                      "kind",
+                      "commit"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "git"
+                      },
+                      "commit": {
+                        "type": "string",
+                        "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "error"
+              },
+              "class": {
+                "const": "terminal"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "enum": [
+                  "unsupported_version",
+                  "unsupported_operation",
+                  "missing_input",
+                  "invalid_task",
+                  "interrupted",
+                  "worker_failed",
+                  "unavailable"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "required": [
+        "project",
+        "run_id",
+        "attempt_id",
+        "status",
+        "policy_sha256",
+        "candidate_sha256",
+        "verifier_sha256"
+      ],
+      "properties": {
+        "project": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "attempt_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL"
+          ]
+        },
+        "policy_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "candidate_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "verifier_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  ]
+}
