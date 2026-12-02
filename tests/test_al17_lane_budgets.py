@@ -380,5 +380,55 @@ class BandTest(unittest.TestCase):
         self.assertEqual((sp["day_usd"], sp["month_usd"], sp["max_month_usd"]), (0.01, 0.01, 5500.0))
 
 
+
+# -- B5 and B6: the docs ---------------------------------------------------------------------
+
+def readme():
+    with open(os.path.join(REPO, "README.md")) as fh:
+        return fh.read()
+
+
+class DocsTest(unittest.TestCase):
+    def test_the_session_start_line_within_its_bound(self):
+        on = M.say("hook.on")
+        self.assertLessEqual(len(on.encode()), 570)    # al16's bound: 450 at its pin, plus 120
+        self.assertIn('"agentik agents fanout --help" gives the job form, floors, soft ceilings '
+                      "and the month.", on)
+        self.assertNotIn("$", on)                      # it names where the figures are, no figure
+        self.assertTrue(on.startswith("api lane: on. Fan read-only work out"))
+
+    def test_the_help_carries_the_figures(self):
+        h = M.say("fanout.help")
+        for words in ("explore $5; review, analyze, design and implement $10",
+                      'a shard with "fable": true twice its type\'s', "never refused for them",
+                      "api.max_fanout_usd ($20 unless set)", "api.max_day_usd ($50)",
+                      "up to 1.5 times the ceiling; past that it is refused",
+                      "api.max_month_usd, when set, never\nrefuses", "passes its pace",
+                      "80% and 100% of the key, once each a day"):
+            self.assertIn(words, h)
+        for kind in ("explore", "review", "analyze", "design", "implement"):   # the figures are the code's
+            self.assertIn("%s $%d" % (kind, T.FLOORS[kind]) if kind == "explore" else kind, h)
+        self.assertEqual({T.FLOORS[k] for k in T.FLOORS if k != "explore"}, {10.0})
+
+    def test_the_readme_carries_the_figures(self):
+        text = readme()
+        for words in ("`explore` $5; `review`, `analyze`, `design` and `implement` $10; a "
+                      '`"fable": true` shard twice its type\'s', "up to 1.5 times it",
+                      "An optional `max_month_usd` never refuses", "80% and 100% of the key"):
+            self.assertIn(words, text)
+
+    def test_the_readmes_fable_effort_exact(self):
+        text = readme()
+        self.assertNotIn("higher effort", text)
+        self.assertIn("it then runs on Fable at its type's effort, save that a type at high moves "
+                      "to xhigh (`analyze`, `design` and `implement`; `review` stays at medium), "
+                      "and at Fable's price.", text)
+        for kind in ("analyze", "design", "implement"):    # the sentence is the code's
+            self.assertEqual((T.effort(kind), T.effort(kind, True)), ("high", "xhigh"))
+        self.assertEqual(T.effort("review", True), "medium")
+        with open(os.path.join(REPO, "design", "readme", "source.md")) as fh:
+            self.assertEqual(fh.read(), text)
+
+
 if __name__ == "__main__":
     unittest.main()
