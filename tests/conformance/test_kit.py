@@ -67,5 +67,12 @@ class Kit(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             manifest(p)
 
+    def test_file_only_dispatch_rejects_git_before_inspection(self):
+        from unittest.mock import patch
+        event = self.line("candidate_ready", candidate={"kind":"git", "path":"test", "commit":"0"*40})
+        with patch("protocol.candidate") as inspect_candidate, self.assertRaises(ProtocolError):
+            interpret(dict(self.task, operation="start"), 0, event, self.path, allowed_kinds=("file",))
+        inspect_candidate.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

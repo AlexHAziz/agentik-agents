@@ -162,7 +162,7 @@ def candidate(value, output_dir):
     raise ProtocolError("unknown candidate kind")
 
 
-def interpret(task, code, output, output_dir):
+def interpret(task, code, output, output_dir, *, allowed_kinds=("file", "git")):
     if len(output) > MAX_STREAM or not output.endswith(b"\n"):
         raise ProtocolError("empty, oversized or incomplete stream")
     terminal = None
@@ -189,7 +189,10 @@ def interpret(task, code, output, output_dir):
         elif code:
             raise ProtocolError("unexpected nonzero exit")
         elif typ == "candidate_ready":
-            terminal = {"type":typ, "candidate":candidate(event.get("candidate"), output_dir)}
+            proposed = event.get("candidate")
+            if not isinstance(proposed, dict) or proposed.get("kind") not in allowed_kinds:
+                raise ProtocolError("unsupported candidate kind")
+            terminal = {"type":typ, "candidate":candidate(proposed, output_dir)}
         else:
             terminal = {"type":typ}
     if terminal is None:
