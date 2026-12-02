@@ -162,7 +162,7 @@ def candidate(value, output_dir):
     raise ProtocolError("unknown candidate kind")
 
 
-def interpret(task, code, output, output_dir):
+def interpret(task, code, output, output_dir, *, allowed_kinds=("file", "git")):
     if len(output) > MAX_STREAM or not output.endswith(b"\n"):
         raise ProtocolError("empty, oversized or incomplete stream")
     terminal = None
@@ -179,16 +179,20 @@ def interpret(task, code, output, output_dir):
                 raise ProtocolError("missing advisory type")
             continue
         typ = event.get("type")
-        if event.get("class") != "terminal" or typ not in {TERMINALS[task["operation"]], "error"}:
+        if (event.get("class") != "terminal" or not isinstance(typ, str)
+                or typ not in {TERMINALS[task["operation"]], "error"}):
             raise ProtocolError("unrecognized terminal event")
         if typ == "error":
-            if code != 1 or event.get("reason") not in ERRORS:
+            if code != 1 or not isinstance(event.get("reason"), str) or event["reason"] not in ERRORS:
                 raise ProtocolError("invalid adapter error")
             terminal = {"type": "error", "reason": event["reason"]}
         elif code:
             raise ProtocolError("unexpected nonzero exit")
         elif typ == "candidate_ready":
-            terminal = {"type":typ, "candidate":candidate(event.get("candidate"), output_dir)}
+            proposed = event.get("candidate")
+            if not isinstance(proposed, dict) or proposed.get("kind") not in allowed_kinds:
+                raise ProtocolError("unsupported candidate kind")
+            terminal = {"type":typ, "candidate":candidate(proposed, output_dir)}
         else:
             terminal = {"type":typ}
     if terminal is None:
