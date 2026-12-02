@@ -1,0 +1,9 @@
+{
+  "schema_major": 1,
+  "schema_minor": 0,
+  "adapter": "broken",
+  "executable": "worker.py",
+  "capabilities": [
+    "start"
+  ]
+}
