@@ -112,8 +112,11 @@ unlink-retired:
 	  fi; \
 	done
 
-.PHONY: test
-test: ## Run every test suite (stub-driven, they spend nothing), then the 3.9 floor's reruns
+.PHONY: test rig-test
+rig-test: ## Run the local supervisor and adapter unit suites
+	@$(PY) -I -B release/check.py
+
+test: rig-test ## Run every test suite (stub-driven, they spend nothing), then the 3.9 floor's reruns
 	@printf '%s\n' 'python3: $(PY) $(PYV) $(PYNOTE)'
 	@fail=0; floor=; trap '[ -z "$$floor" ] || rm -rf -- "$${floor:?}"' EXIT; \
 	for t in tests/test-dispatch.sh tests/test-rig.sh tests/test-readme.sh; do \

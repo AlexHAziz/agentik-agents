@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "project_cli": "release/rig.py",
+  "container": {
+    "platform": "linux/arm64",
+    "image": "ghcr.io/openhands/agent-canvas@sha256:4c7c30abf4a3584665cdd6e5ddd4ceb10ec4604bcb81afc9c33da3df3f2132bb",
+    "network": "none",
+    "sdk": "1.65.0"
+  },
+  "model": {
+    "runtime": "Ollama 0.40.19",
+    "id": "llama3.2:3b",
+    "digest": "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72",
+    "quantization": "Q4_K_M",
+    "hardware": "NVIDIA GeForce RTX 3060 12 GB"
+  },
+  "opencode": {
+    "version": "1.18.23",
+    "archive": "opencode-linux-arm64.tar.gz",
+    "release": "https://github.com/anomalyco/opencode/releases/tag/v1.18.23",
+    "archive_sha256": "86d3afaf4e8784f9adab189be2a315c12b27ec40a04b70defbe70595c3cc7c65",
+    "executable_sha256": "ef8514274321679d97f1c7f2ad251890d7f073f2fca743859f379bff55085ac8"
+  },
+  "relay": {
+    "source": "https://github.com/agentik-dev/agentik-relay",
+    "commit": "c3c88ad3a43f20a6ad5213b05210a02d83951cc2",
+    "go": "1.26.0",
+    "patch": "compat/relay/build.py"
+  },
+  "rules": {
+    "path": "qualification/acp/rules.md",
+    "sha256": "29afedcda625f581d0ee72df98248777404396c249890bb877301eeba484296d"
+  },
+  "qualified": [
+    "OpenHands native bounded write_line tool with local model",
+    "OpenCode ACP native write tool with local model",
+    "independently authored cited text adapter",
+    "local Relay opt-in Git row",
+    "recorded native Claude activity"
+  ],
+  "unqualified": [
+    "hosted Claude account",
+    "other model and runtime combinations",
+    "production migration",
+    "Windows worker scheduling"
+  ]
+}
