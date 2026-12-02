@@ -36,6 +36,7 @@ class Kit(unittest.TestCase):
         for code, raw in [(0,b""), (0,self.line("future_terminal")), (1,self.line()), (0,self.line()+self.line()),
                           (0,self.line(schema_major=2)), (0,self.line(attempt_id="wrong")),
                           (0,self.line("error",reason="missing_input")), (1,self.line("error",reason="unknown")),
+                          (0,self.line(name=[])), (1,self.line("error",reason=[])),
                           (0,b"x"*MAX_STREAM+b"\n")]:
             with self.subTest(code=code, size=len(raw)), self.assertRaises(ProtocolError):
                 interpret(self.task, code, raw, self.path)

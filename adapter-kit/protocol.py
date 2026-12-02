@@ -179,10 +179,11 @@ def interpret(task, code, output, output_dir):
                 raise ProtocolError("missing advisory type")
             continue
         typ = event.get("type")
-        if event.get("class") != "terminal" or typ not in {TERMINALS[task["operation"]], "error"}:
+        if (event.get("class") != "terminal" or not isinstance(typ, str)
+                or typ not in {TERMINALS[task["operation"]], "error"}):
             raise ProtocolError("unrecognized terminal event")
         if typ == "error":
-            if code != 1 or event.get("reason") not in ERRORS:
+            if code != 1 or not isinstance(event.get("reason"), str) or event["reason"] not in ERRORS:
                 raise ProtocolError("invalid adapter error")
             terminal = {"type": "error", "reason": event["reason"]}
         elif code:
