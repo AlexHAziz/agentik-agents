@@ -89,7 +89,15 @@ file under hooks/: the lane refuses the whole change if you do. Keep it to one c
 fifty lines. Do not commit; the lane commits what you wrote. End with a short summary of what
 changed and which test proves it.'''
 
-EFFORT = {"review": "medium", "explore": "low", "analyze": "high", "implement": "high"}
+# al16 T2: the design type, read-only like the three profiles.
+ROLES["design"] = '''You are producing a design read-only. Produce a design for the question asked,
+from the files you read: the problem as found, citing file:line; two or three options, each with
+its costs and risks; one recommendation, with its reason; what a test or a refuter should try
+against it; and what is not known. Do not edit anything and do not write code beyond a short
+sketch inside the design.''' + TOOL_LIMITS
+
+EFFORT = {"review": "medium", "explore": "low", "analyze": "high", "implement": "high",
+          "design": "high"}
 
 # The two file tools the CLI offers under --bare; --tools only narrows what it offers (al9c W1).
 WRITE_TOOLS = ("Read", "Edit")
@@ -99,4 +107,5 @@ TYPES = {
     "explore": Type("explore", SONNET, TOOLS, None),
     "analyze": Type("analyze", OPUS, TOOLS, None),
     "implement": Type("implement", OPUS, WRITE_TOOLS, None, writes=True),
+    "design": Type("design", OPUS, TOOLS, None),
 }
