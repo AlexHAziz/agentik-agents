@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from project_edit import MODEL, PORT, digest, execute, model_id, read_regular
-from project_edit_common import MAX_OUTPUT, MAX_SOURCE, MAX_SPAN, MAX_TASK, anchor_from_task, apply_draft, valid_model_tag
+from project_edit_common import MAX_OUTPUT, MAX_SOURCE, MAX_SPAN, MAX_TASK, anchor_from_task, apply_draft, decode_model_draft, unique_keys, valid_model_tag
 from run import Blocked, IMAGE
 
 MAX_BUNDLE = 1048576
@@ -22,15 +22,8 @@ def encoded(data):
     return (json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
-def unique(items):
-    out = dict(items)
-    if len(out) != len(items):
-        raise ValueError("duplicate_json_key")
-    return out
-
-
 def decode(raw):
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
 
 
 def load_inputs(source_bytes, task_bytes):
@@ -58,11 +51,12 @@ def load_inputs(source_bytes, task_bytes):
         raise ValueError("noncanonical_source_bundle")
     instructions = {}
     for row in tasks["files"]:
-        if (not isinstance(row, dict) or set(row) - {"path","task","draft","draft_model"}
+        if (not isinstance(row, dict) or set(row) - {"path","task","draft","draft_model","draft_format"}
                 or not isinstance(row.get("path"), str) or row["path"] not in members
                 or row["path"] in instructions or not isinstance(row.get("task"), str)
                 or not row["task"].strip() or "\0" in row["task"] or len(row["task"].encode()) > MAX_TASK
                 or type(row.get("draft", False)) is not bool
+                or ("draft_format" in row and (not row.get("draft") or row["draft_format"] not in ("json","fenced")))
                 or ("draft_model" in row and (not row.get("draft") or not valid_model_tag(row["draft_model"])))):
             raise ValueError("invalid_bundle_task")
         anchor_from_task(members[row["path"]]["content"] or "", row["task"])
@@ -105,16 +99,23 @@ def local_draft_digest(port, name):
         conn.close()
 
 
-def request_draft(port, path, source, task, anchor, evidence, name, pin):
+def request_draft(port, path, source, task, anchor, evidence, name, pin, draft_format="json"):
     if local_draft_digest(port, name) != pin:
         raise Blocked("draft_model_changed")
     purpose = "exact replacement for the selected span" if anchor else "entire new contents of the file"
     schema = {"type":"object", "properties":{"replacement":{"type":"string"}}, "required":["replacement"]}
-    prompt = (f"Write the {purpose} for {path}. Return code in the JSON replacement string. "
-              "Use real line breaks in the decoded string, no Markdown or explanatory prose.\n"
-              f"Task:\n{task}\n\nOriginal file:\n{source}")
+    if draft_format == "fenced":
+        framing = ("Return exactly one fenced source block. Place three backticks on the opening and closing "
+                   "lines. Write the literal source between them, with its actual line breaks and original escapes. "
+                   "No JSON, escaping for JSON, or surrounding prose.")
+    else:
+        framing = ("Return code in the JSON replacement string. Use real line breaks in the decoded string, "
+                   "no Markdown or explanatory prose.")
+    prompt = f"Write the {purpose} for {path}. {framing}\nTask:\n{task}\n\nOriginal file:\n{source}"
     payload = {"model":name, "messages":[{"role":"user","content":prompt}], "stream":False,
-               "format":schema, "options":{"num_ctx":8192,"temperature":0,"num_predict":4096}}
+               "options":{"num_ctx":8192,"temperature":0,"num_predict":4096}}
+    if draft_format == "json":
+        payload["format"] = schema
     request = json.dumps(payload).encode()
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=160)
     start = time.monotonic()
@@ -127,16 +128,14 @@ def request_draft(port, path, source, task, anchor, evidence, name, pin):
         data = decode(raw)
         if data["model"] != name or data.get("done") is not True or data.get("done_reason") == "length":
             raise Blocked("incomplete_local_draft")
-        proposal = decode(data["message"]["content"].encode())
-        draft = proposal["replacement"]
-        if not isinstance(draft, str) or len(draft.encode()) > (MAX_SPAN if anchor is not None else MAX_OUTPUT):
-            raise Blocked("invalid_local_draft")
         if local_draft_digest(port, name) != pin:
             raise Blocked("draft_model_changed")
-        # Retain original provider bytes outside every container mount for independent inspection.
-        evidence.write_bytes(raw)
-        evidence.chmod(0o400)
-        log = {"role":"draft", "model":name, "model_digest":pin, "status":200, "tool_calls":0, "draft_sha256":digest(draft.encode()),
+        # Keep the provider's complete reply even when its source block fails decoding.
+        publish(evidence, raw)
+        draft = decode_model_draft(data["message"]["content"], path, draft_format)
+        if len(draft.encode()) > (MAX_SPAN if anchor is not None else MAX_OUTPUT):
+            raise Blocked("invalid_local_draft")
+        log = {"role":"draft", "draft_format":draft_format, "model":name, "model_digest":pin, "status":200, "tool_calls":0, "draft_sha256":digest(draft.encode()),
                "request_sha256":digest(request), "response_sha256":digest(raw),
                "response_file":evidence.name, "milliseconds":round((time.monotonic()-start)*1000)}
         for key in ("prompt_eval_count","eval_count"):
@@ -153,7 +152,8 @@ def run_member(member, spec, task, port, evidence, report, pins):
     draft = None
     if spec.get("draft"):
         name = spec.get("draft_model", MODEL)
-        draft, call = request_draft(port, member["path"], original, task, selection, evidence, name, pins[name])
+        draft, call = request_draft(port, member["path"], original, task, selection, evidence, name, pins[name],
+                                    spec.get("draft_format", "json"))
         report["model_calls"].append(call)
         apply_draft(original, selection, draft)
     with tempfile.TemporaryDirectory(prefix="project-bundle-") as temp:

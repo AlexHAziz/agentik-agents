@@ -15,7 +15,7 @@ sys.path.insert(0, str(REPO / "release"))
 sys.path.insert(0, str(REPO / "adapters/openhands"))
 import rig
 from project_edit_common import (MAX_SOURCE, MAX_TASK, MAX_OUTPUT, anchor_from_task,
-                                 apply_draft, valid_model_tag)
+                                 apply_draft, decode_model_draft, valid_model_tag)
 from protocol import MAX_FILE, decode
 from store import Journal, identifier
 import scoped
@@ -95,10 +95,11 @@ def bundle_inputs(repo, base, tracked, new, task):
         raise ValueError("invalid_bundle_task")
     requested = []
     for entry in tasks["files"]:
-        if (not isinstance(entry, dict) or set(entry) - {"path", "task", "draft", "draft_model"}
+        if (not isinstance(entry, dict) or set(entry) - {"path", "task", "draft", "draft_model", "draft_format"}
                 or not isinstance(entry.get("path"), str) or not isinstance(entry.get("task"), str)
                 or not entry["task"].strip() or "\0" in entry["task"] or len(entry["task"].encode()) > MAX_TASK
                 or type(entry.get("draft", False)) is not bool
+                or ("draft_format" in entry and (not entry.get("draft") or entry["draft_format"] not in ("json", "fenced")))
                 or ("draft_model" in entry and (not entry.get("draft") or not valid_model_tag(entry["draft_model"])))):
             raise ValueError("invalid_bundle_task")
         requested.append(entry["path"])
@@ -199,7 +200,8 @@ def verify_draft(meta, entry, index, instructions, original, draft_models):
         raise ValueError("missing_gpu_draft")
     model = instructions.get("draft_model", "llama3.2:3b")
     call = drafts[0]
-    if draft_models is not None or "draft_model" in instructions or "model" in call or "model_digest" in call:
+    if (draft_models is not None or "draft_model" in instructions or "draft_format" in instructions
+            or "model" in call or "model_digest" in call):
         digest = call.get("model_digest")
         if (call.get("model") != model or not isinstance(digest, str) or not scoped.checker.SHA256.fullmatch(digest)
                 or not isinstance(draft_models, dict) or draft_models.get(model) != digest
@@ -210,7 +212,10 @@ def verify_draft(meta, entry, index, instructions, original, draft_models):
     if (file_hash(raw) != drafts[0].get("response_sha256") or response["model"] != model
             or response["done"] is not True or response.get("done_reason") == "length"):
         raise ValueError("invalid_gpu_draft")
-    text = decode(response["message"]["content"].encode())["replacement"]
+    draft_format = instructions.get("draft_format", "json")
+    if call.get("draft_format", "json") != draft_format:
+        raise ValueError("gpu_draft_format_mismatch")
+    text = decode_model_draft(response["message"]["content"], entry["path"], draft_format)
     old = original or ""
     result = apply_draft(old, anchor_from_task(old, instructions["task"]), text)
     if file_hash(text.encode()) != drafts[0].get("draft_sha256") or file_hash(result.encode()) != entry["candidate_sha256"]:

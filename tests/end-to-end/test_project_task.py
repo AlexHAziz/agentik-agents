@@ -71,7 +71,7 @@ class Task(unittest.TestCase):
         review.update(status="PASS", candidate_sha256=h)
         return reg, review
 
-    def bundle_registration(self, draft_model=None):
+    def bundle_registration(self, draft_model=None, draft_format=None):
         check = self.repo / "doctor.sh"
         check.write_text("#!/bin/sh\nexit 1\n")
         check.chmod(0o755)
@@ -83,6 +83,8 @@ class Task(unittest.TestCase):
         draft = {"path": "doctor.test.ts", "task": "exercise both outcomes", "draft": True}
         if draft_model is not None:
             draft["draft_model"] = draft_model
+        if draft_format is not None:
+            draft["draft_format"] = draft_format
         self.task.write_text(json.dumps({"files": [
             draft,
             {"path": "doctor.sh", "task": "probe the service"},
@@ -125,7 +127,7 @@ class Task(unittest.TestCase):
 
         call = {"role": "draft", "model": model, "model_digest": model_hash, "draft_sha256": digest,
                 "response_file": response_path.name, "response_sha256": response(model)}
-        member = {"model_digest": "1" * 64, "model_calls": [call], "candidate_sha256": digest}
+        member = {"path": spec["path"], "model_digest": "1" * 64, "model_calls": [call], "candidate_sha256": digest}
         inventory = {model: model_hash}
         tasks.verify_draft(meta, member, 0, spec, None, inventory)
         for field, wrong in (("model", "different:7b"), ("model_digest", "3" * 64),
@@ -141,9 +143,33 @@ class Task(unittest.TestCase):
         self.args[-1] = "other"
         self.args[self.args.index("--run-id") + 1] = "other"
         for invalid in (dict(spec, draft=False), dict(spec, draft_model="https://example.invalid/model"),
-                        dict(spec, draft_model="unused:cloud")):
+                        dict(spec, draft_model="unused:cloud"), dict(spec, draft_format="raw"),
+                        {"path": "doctor.test.ts", "task": "test", "draft": False, "draft_format": "fenced"}):
             self.task.write_text(json.dumps({"files": [invalid, {"path": "doctor.sh", "task": "fix probe"}]}))
             self.assertEqual(self.run_cli("register", *self.options, status=2)["reason"], "invalid_bundle_task")
+
+    def test_fenced_draft_replays_exact_bytes_and_requires_the_registered_format(self):
+        reg = self.bundle_registration(draft_format="fenced")
+        meta = Path(reg["metadata"])
+        instructions = json.loads(self.task.read_text())["files"][0]
+        target = "export const active = true;\n"
+        digest = tasks.file_hash(target.encode())
+        raw = tasks.scoped.encoded({"model": "llama3.2:3b", "done": True,
+                                    "message": {"content": "```typescript\n" + target + "```"}})
+        (meta / "runtime").mkdir()
+        (meta / "runtime/draft-00.json").write_bytes(raw)
+        model_digest = "3" * 64
+        inventory = {"llama3.2:3b": model_digest}
+        call = {"role": "draft", "model": "llama3.2:3b", "model_digest": model_digest, "response_file": "draft-00.json", "draft_format": "fenced",
+                "response_sha256": tasks.file_hash(raw), "draft_sha256": digest}
+        member = {"path": instructions["path"], "model_digest": model_digest, "model_calls": [call], "candidate_sha256": digest}
+        tasks.verify_draft(meta, member, 0, instructions, None, inventory)
+        for condition in (dict(instructions, draft_format="json"), dict(instructions, draft_format="wrong")):
+            with self.assertRaises(ValueError):
+                tasks.verify_draft(meta, member, 0, condition, None, inventory)
+        call.pop("draft_format")
+        with self.assertRaises(ValueError):
+            tasks.verify_draft(meta, member, 0, instructions, None, inventory)
 
     def test_bundle_rejects_mutated_scope_and_partial_results(self):
         reg = self.bundle_registration()

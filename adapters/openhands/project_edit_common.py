@@ -8,6 +8,35 @@ MAX_SPAN = 8192
 MAX_OUTPUT = MAX_SOURCE + MAX_SPAN
 
 
+def unique_keys(items):
+    obj = dict(items)
+    if len(obj) != len(items):
+        raise ValueError("duplicate_json_key")
+    return obj
+
+
+def decode_model_draft(content, path, draft_format="json"):
+    """Decode transport framing while preserving every character of the proposed source."""
+    if not isinstance(content, str):
+        raise ValueError("invalid_model_draft")
+    if draft_format == "json":
+        obj = json.loads(content, object_pairs_hook=unique_keys)
+        if not isinstance(obj, dict) or not isinstance(obj.get("replacement"), str):
+            raise ValueError("invalid_model_draft")
+        return obj["replacement"]
+    if draft_format != "fenced":
+        raise ValueError("invalid_draft_format")
+    # Opening and closing fences occupy their own lines. Only the final delimiter's newline is optional.
+    block = re.fullmatch(r"```([A-Za-z]*)[ \t]*\r?\n(.*?)^```[ \t]*(?:\r?\n)?", content, re.DOTALL | re.MULTILINE)
+    if not block or re.search(r"(?m)^[ \t]*(?:`{3,}|~{3,})", block[2]):
+        raise ValueError("invalid_source_block")
+    labels = {"ts":("ts","typescript"), "tsx":("tsx","typescript","typescriptreact"), "sh":("sh","shell","bash")}
+    language = block[1].lower()
+    if language and language not in labels.get(path.rsplit(".", 1)[-1], ()):
+        raise ValueError("wrong_source_language")
+    return block[2]
+
+
 def valid_model_tag(name):
     """Accept an explicit local Ollama name and tag, optionally under a namespace."""
     return (isinstance(name, str) and 2 < len(name) <= 160

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"adapters/openhands"))
 import project_bundle as bundle
 import project_edit as worker
-from project_edit_common import anchor_from_task, apply_draft
+from project_edit_common import anchor_from_task, apply_draft, decode_model_draft
 
 
 class BundleWorker(unittest.TestCase):
@@ -63,6 +63,38 @@ class BundleWorker(unittest.TestCase):
             bundle.load_inputs(self.source,bundle.encoded({"files":[self.tasks[0],dict(self.tasks[1],draft_model=name)]}))
         _, specs = bundle.load_inputs(self.source,bundle.encoded({"files":[dict(self.tasks[0],draft_model=name),self.tasks[1]]}))
         self.assertEqual(specs[self.files[0]["path"]]["draft_model"],name)
+
+    def test_fenced_drafts_preserve_source_and_reject_ambiguous_text(self):
+        source = "  const line = 'a\\\\b\\n';\r\nconst words = `hello`;\r\n\r\n"
+        for label in ("ts", "TypeScript", ""):
+            value = "```"+label+"\r\n"+source+"```\r\n"
+            self.assertEqual(decode_model_draft(value,"file.ts","fenced"),source)
+        for invalid in ("prefix\n```ts\nx\n```","```ts\nx\n```\nsuffix","```ts\nx",
+                        "```ts\nx\n```\n```ts\ny\n```", "```sh\nx\n```",
+                        "```ts\nx\n ```ts\ny\n```","```ts\nx```"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                decode_model_draft(invalid,"file.ts","fenced")
+        self.assertEqual(decode_model_draft('{"replacement":"x\\ny"}',"file.ts"),"x\ny")
+        for invalid in ({"draft_format":"fenced"}, {"draft":True,"draft_format":"raw"}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError,"invalid_bundle_task"):
+                bundle.load_inputs(self.source,bundle.encoded({"files":[self.tasks[0],dict(self.tasks[1],**invalid)]}))
+
+    def test_fenced_provider_omits_json_schema_and_archives_original_reply(self):
+        name,pin = "coder:7b","b"*64
+        source = "const backslash = '\\\\';\n"
+        response = bundle.encoded({"model":name,"done":True,"message":{"content":"```ts\n"+source+"```"}})
+        conn = Mock()
+        conn.getresponse.return_value.read.return_value = response
+        conn.getresponse.return_value.status = 200
+        with tempfile.TemporaryDirectory() as temp, patch.object(bundle,"local_draft_digest",return_value=pin), \
+             patch.object(bundle.http.client,"HTTPConnection",return_value=conn):
+            loc = Path(temp)/"draft.json"
+            draft,proof = bundle.request_draft(1,"file.ts","","write tests","",loc,name,pin,"fenced")
+            payload = json.loads(conn.request.call_args.args[2])
+            self.assertNotIn("format",payload)
+            self.assertEqual(draft,source)
+            self.assertEqual(loc.read_bytes(),response)
+            self.assertEqual((proof["draft_format"],proof["draft_sha256"]),("fenced",worker.digest(source.encode())))
 
     def test_uninstalled_and_cloud_aliases_never_start_a_draft(self):
         name = "local-alias:7b"
