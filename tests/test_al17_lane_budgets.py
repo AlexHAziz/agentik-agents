@@ -575,5 +575,47 @@ class ShardFloorTest(unittest.TestCase):
         self.assertEqual(planned, [5.0, 20.0])
 
 
+class RaceTest(unittest.TestCase):
+    """Review 1 F3: two fan-outs each plan a silent $50 of a $50 day; the second to reserve warns."""
+
+    def test_two_reserves_at_once(self):
+        from apilane import config, ledger
+        ln = lane(fanout=100.0, day=50.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = roots_in(tmp)
+            seed_day(r, 40.0)
+            pa = plan(tmp, job([sh("review")], 10.0, id="a"), ln)
+            pb = plan(tmp, job([sh("review")], 10.0, id="b"), ln)
+            self.assertEqual((pa.get("warn"), pb.get("warn")), (None, None))
+            kw = dict(budget_usd=10.0, max_day_usd=50.0, session="s", pid=1, pid_started=1,
+                      soft=config.SOFT, warn=[])
+            self.assertEqual(ledger.reserve(r, fanout="a", **kw)["warn"], [])
+            self.assertEqual(ledger.reserve(r, fanout="b", **kw)["warn"], ["soft.day"])
+            self.assertEqual((reserve_warns(r, "a"), reserve_warns(r, "b")), ([None], [["soft.day"]]))
+
+    def test_the_run_says_it_and_start_json_keeps_it(self):
+        from unittest import mock
+        from apilane import ledger
+        real = ledger.reserve
+        ln = lane(fanout=100.0, day=50.0)
+
+        def first_another(roots, **kw):     # another fan-out reserves between this plan and its reserve
+            if kw["fanout"] == "rv":
+                real(roots, **dict(kw, fanout="other", warn=[]))
+            return real(roots, **kw)
+        with tempfile.TemporaryDirectory() as tmp:
+            seed_day(roots_in(tmp), 40.0)
+            with mock.patch.object(F.ledger, "reserve", first_another):
+                rc, _out, errs, roots = cli_run(tmp, {"budget_usd": 10.0, "shards": [sh("review")]},
+                                                ln, ["--yes"])
+            self.assertEqual(rc, 0)
+            said = "\n".join(errs)
+            self.assertIn("warning: a budget of $10.00 on today's $50.00 passes the day's ceiling of "
+                          "$50.00", said)
+            self.assertLess(said.index("passes the day's ceiling"), said.index("reserved"))
+            self.assertEqual(reserve_warns(roots, "rv"), [["soft.day"]])
+            self.assertEqual(start_of(roots, "rv").get("warn"), ["soft.day"])
+
+
 if __name__ == "__main__":
     unittest.main()

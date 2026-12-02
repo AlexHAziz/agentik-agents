@@ -241,6 +241,8 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
                 "pid_started": parts.started(pid), "session": session if session else "none",
                 "tag": getattr(job, "tag", None), "budget_usd": _raised_usd(job), "at": _stamp(),
                 **({"warn": fields["warn"]} if fields.get("warn") else {})})
+            for w in fields.get("late") or []:     # review 1 F3: the day's warning at the reserve
+                err(messages.say(w["code"], **{k: v for k, v in w.items() if k != "code"}))
             err(messages.say("reserved", **fields))
         elif event in ("shard.start", "shard.end"):
             line = report.line(session, roots, alive=parts.alive)

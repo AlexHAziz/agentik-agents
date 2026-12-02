@@ -194,8 +194,9 @@ def reserve(roots, *, fanout, budget_usd, max_day_usd, session, pid, pid_started
             now=None, soft=1.0, warn=None, max_month_usd=None, asked_usd=None):
     """Under the lock: refuse `id.used` or `budget.day`, the day held at `soft` times
     `max_day_usd` (al17 B2) for the budget as asked (`asked_usd`, before a raise to the floors,
-    which never refuses: review 1 F1), else append the reservation, with the plan's `warn` codes when
-    there are any, and sync it to disk before returning."""
+    which never refuses: review 1 F1), else append the reservation, with the plan's `warn` codes and
+    the day's as the locked total gives it, and sync it to disk. Returns {"warn": the codes written,
+    "day_sum_usd": the locked total before it, "hard_usd": the day's hard bound}."""
     dt = utcnow(now)
     day = dt.strftime("%Y-%m-%d")
     with _locked(roots):
@@ -209,15 +210,25 @@ def reserve(roots, *, fanout, budget_usd, max_day_usd, session, pid, pid_started
         if asked + total > hard + 1e-9:
             raise LedgerError("budget.day", budget_usd=asked, day_sum_usd=total,
                               max_day_usd=max_day_usd, hard_usd=hard)
+        # review 1 F3: the day's warning decided again from the locked total, so a day another
+        # fan-out's reserve took past its ceiling since the plan still warns
+        codes = list(warn or [])
+        if budget_usd + total > hard + 1e-9:
+            codes.append("raise.day")
+        elif budget_usd + total > max_day_usd + 1e-9:
+            codes.append("soft.day")
+        codes = [c for i, c in enumerate(codes) if c not in codes[:i]
+                 and not (c == "soft.day" and "raise.day" in codes)]
         _prune(roots, lines, dt)
         line = {"schema": SCHEMA, "kind": "reserve", "fanout": fanout,
                 "day": day, "at": stamp(dt),
                 "budget_usd": round(float(budget_usd), 6), "pid": pid,
                 "pid_started": pid_started, "session": session}
-        if warn:
-            line["warn"] = list(warn)
+        if codes:
+            line["warn"] = codes
         _append(roots, line)
         _spend(roots, lines + [line], dt, max_month_usd)
+    return {"warn": codes, "day_sum_usd": total, "hard_usd": hard}
 
 
 def book(roots, *, fanout, run, type, model, state, cost_usd, estimated, now=None):

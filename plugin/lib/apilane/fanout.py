@@ -511,16 +511,21 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
         run_shard = _run.run_shard
     pid_started = started(os.getpid())
     from apilane.config import SOFT
-    warned = [w["code"] for w in p.get("warn") or []]
-    ledger.reserve(roots, fanout=job.id, budget_usd=job.budget_usd,
-                   asked_usd=asked_usd(job, p.get("raised")),
-                   max_day_usd=lane.max_day_usd, session=session, pid=os.getpid(),
-                   pid_started=pid_started, now=now, soft=SOFT, warn=warned,
-                   max_month_usd=getattr(lane, "max_month_usd", None))
+    planned = [w["code"] for w in p.get("warn") or []]
+    asked = asked_usd(job, p.get("raised"))
+    held = ledger.reserve(roots, fanout=job.id, budget_usd=job.budget_usd, asked_usd=asked,
+                          max_day_usd=lane.max_day_usd, session=session, pid=os.getpid(),
+                          pid_started=pid_started, now=now, soft=SOFT, warn=planned,
+                          max_month_usd=getattr(lane, "max_month_usd", None))
+    warned = held["warn"]
+    # review 1 F3: a day warning the plan did not print, said at the reserve, before any shard
+    late = [w for w in day_warn(job.budget_usd, asked, held["day_sum_usd"], lane.max_day_usd,
+                                held["hard_usd"]) if w["code"] in warned and w["code"] not in planned]
     from apilane import month as _month
     _month.mark(roots, [m["level"] for m in p.get("month") or [] if "level" in m], now=now)
     emit("reserved", fanout=job.id, budget_usd=job.budget_usd,
-         day_sum_usd=ledger.day(roots, now=now)["sum_usd"], **({"warn": warned} if warned else {}))
+         day_sum_usd=ledger.day(roots, now=now)["sum_usd"], **({"warn": warned} if warned else {}),
+         **({"late": late} if late else {}))
 
     state = _Run(job, lane, roots, session, emit, now, started, pid_started)
     slots = [_Slot(n, s, "%s-%02d" % (job.id, n), p["shards"][n - 1]["model"])
