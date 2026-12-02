@@ -1,8 +1,9 @@
 """The shard types: the old wrapper's three read-only profiles (design/21 item 3), and one
 writing type, `implement` (design/32 A1, G23).
 
-Each type's model is a row of the status tool's PRICES, the newest Sonnet for review, explore
-and implement and the newest Opus for analyze; a test fails a type the table does not price.
+Each type's model is a row of the status tool's PRICES, the newest Sonnet for explore and the
+newest Opus for review, analyze and implement (al16 T1); a test fails a type the table does not
+price.
 The three read types' role prompts and efforts are the old wrapper's, as they were. A type
 with `writes` edits one new git worktree of a repo the user file's `api.write_repos` lists,
 with Read and Edit and no shell, the two file tools the CLI offers under `--bare`, an Edit of
@@ -10,6 +11,9 @@ an empty `old_string` making a new file; the lane, never the agent, commits what
 branch of the job's id, and never pushes (apilane/write.py).
 """
 from collections import namedtuple
+
+OPUS = "claude-opus-5-5"        # the newest Opus in PRICES
+SONNET = "claude-sonnet-5-5"    # the newest Sonnet in PRICES
 
 Type = namedtuple("Type", "name model tools schema writes", defaults=(False,))
 
@@ -91,8 +95,8 @@ EFFORT = {"review": "medium", "explore": "low", "analyze": "high", "implement": 
 WRITE_TOOLS = ("Read", "Edit")
 
 TYPES = {
-    "review": Type("review", "claude-sonnet-5-5", TOOLS, FINDINGS_SCHEMA),
-    "explore": Type("explore", "claude-sonnet-5-5", TOOLS, None),
-    "analyze": Type("analyze", "claude-opus-5-5", TOOLS, None),
-    "implement": Type("implement", "claude-sonnet-5-5", WRITE_TOOLS, None, writes=True),
+    "review": Type("review", OPUS, TOOLS, FINDINGS_SCHEMA),
+    "explore": Type("explore", SONNET, TOOLS, None),
+    "analyze": Type("analyze", OPUS, TOOLS, None),
+    "implement": Type("implement", OPUS, WRITE_TOOLS, None, writes=True),
 }

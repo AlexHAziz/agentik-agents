@@ -200,7 +200,7 @@ class TypesTest(unittest.TestCase):
         for name, ty in t.items():
             self.assertEqual(ty.name, name)
             self.assertEqual(ty.tools, ("Read", "Grep", "Glob"))
-        self.assertEqual(t["review"].model, "claude-sonnet-5-5")
+        self.assertEqual(t["review"].model, "claude-opus-5-5")     # al16 T1
         self.assertEqual(t["explore"].model, "claude-sonnet-5-5")
         self.assertEqual(t["analyze"].model, "claude-opus-5-5")
         self.assertIsNotNone(t["review"].schema)

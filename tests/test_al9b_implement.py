@@ -42,9 +42,10 @@ from apilane import write as W  # noqa: E402
 
 GIT = shutil.which("git", path="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
 KEY = "made-up-value-not-a-key-0123456789"
-# Each read type's argv at a207132 in al9d's flag forms, and its row, role and effort, by sha256.
-PIN = {"review": ("7bd665e85414ce117ed3015ee4418c15d333eb3708884b4cf8544862ff04742c",
-                  "0ec8598fca24a54dd4939153aa2d9cf0c55410952180520b4974d075961b94fa"),
+# Each read type's argv at a207132 in al9d's flag forms, and its row, role and effort, by sha256;
+# review's since al16 T1, its model the newest Opus (at a207132: 7bd665e8..., 0ec8598f...).
+PIN = {"review": ("fffb1dd4d40f0e5fdbd02a76a65ce661a413372beb1d241994281133396ac221",
+                  "561a6ae04dc9f5b1934df67a376f584ae09caca503d6f1f51d5a39dce62b37cb"),
        "explore": ("b1d09505a4020784660d66e280ad929a237c7eecf630b47e76224483f4eb834e",
                    "f0f0830593869b41e7e6d2430f44f8989643e9b2e79e4c8c5c8d45fd85251391"),
        "analyze": ("3f1d71f7aef1a708419df8de299a0f39bbbc733efe377a7eb27c213c38e42ee3",
@@ -207,7 +208,7 @@ class TypeTest(unittest.TestCase):
     def test_implement(self):
         t = T.TYPES["implement"]
         self.assertEqual((t.name, t.model, t.tools, t.schema, t.writes),
-                         ("implement", "claude-sonnet-5-5", ("Read", "Edit"), None, True))
+                         ("implement", "claude-opus-5-5", ("Read", "Edit"), None, True))  # al16 T1
         self.assertEqual(T.EFFORT["implement"], "high")
         role = T.ROLES["implement"]
         for words in ("working folder", "no shell", ".git", "CLAUDE.md", "DECISIONS.md",
