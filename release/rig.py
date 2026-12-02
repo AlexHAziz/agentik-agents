@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 REPO = Path(__file__).resolve().parents[1]
+PROJECT_EDIT_PROFILE = "openhands-project-edit"
 sys.path[:0] = [str(REPO/"adapter-kit"), str(REPO/"core/journal"), str(REPO/"core/receipts")]
 from protocol import manifest
 from store import Journal, identifier
@@ -91,6 +92,8 @@ def operate(args):
         if args.op=="register":
             if project["mode"]=="managed":
                 raise ValueError("stop_before_registering")
+            if args.adapter == PROJECT_EDIT_PROFILE:
+                raise ValueError("use_project_task_registration")
             if args.manifest:
                 path=args.manifest.resolve(strict=True)
                 spec,exe=manifest(path)
@@ -137,9 +140,11 @@ def operate(args):
             raise ValueError("project_not_managed")
         if args.op=="begin":
             with journal.transaction() as db:
-                registration=db.execute("SELECT 1 FROM registrations WHERE project=? AND adapter=?",(args.project,args.adapter)).fetchone()
+                registration=db.execute("SELECT form FROM registrations WHERE project=? AND adapter=?",(args.project,args.adapter)).fetchone()
             if not registration:
                 raise ValueError("unregistered_adapter")
+            if args.adapter == PROJECT_EDIT_PROFILE or registration["form"] == "project-task":
+                raise ValueError("use_project_task_registration")
             rule_path=args.rules.parent.resolve(strict=True)/args.rules.name
             rules=scoped.checker.read_file(rule_path,32768)
             if not rules:
@@ -220,7 +225,12 @@ def operate(args):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["project-task"]:
+        sys.path.insert(0, str(REPO / "release"))
+        from project_task import main as project_main
+        return project_main(sys.argv[2:])
+    p=argparse.ArgumentParser(description=__doc__,
+                            epilog="For independently reviewed project code edits, use rig.py project-task --help.")
     p.add_argument("--root",required=True,type=Path)
     p.add_argument("--project",required=True)
     subs=p.add_subparsers(dest="op",required=True)
