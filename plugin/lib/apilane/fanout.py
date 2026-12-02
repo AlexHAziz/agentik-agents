@@ -97,6 +97,25 @@ def day_warn(budget, asked, day_sum, max_day, hard):
     return []
 
 
+def levels(p):
+    """The month's levels a plan says (al17 B3), to mark once shown."""
+    return [m["level"] for m in p.get("month") or [] if "level" in m]
+
+
+def notices(p, late=None):
+    """A plan's notices as a JSON's fields (review 1 F4): `raised`, `warn` (with a day warning
+    first said at the reserve) and `month`, each only when there is one."""
+    p = p or {}
+    out = {}
+    if p.get("raised"):
+        out["raised"] = p["raised"]
+    warn = list(p.get("warn") or []) + list(late or [])
+    if warn:
+        out["warn"] = warn
+    if p.get("month"):
+        out["month"] = p["month"]
+    return out
+
 def plan(job, *, lane, roots, models=None, check_dirs=None, now=None):
     """The dry run: refuse in R6's order, or return what would run. It starts
     nothing, opens no key, runs no probe, writes no file and makes no folder."""
@@ -475,8 +494,9 @@ def _write_end(slot, w, value, roots, settle):
 
 def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=None,
         ensure_probe=None, started=None, emit=None, now=None, check_dirs=None,
-        models=None, settle_write=None):
-    """Plan, probe, key, reserve, then the shards; settle at the end."""
+        models=None, settle_write=None, mark=True):
+    """Plan, probe, key, reserve, then the shards; settle at the end. `mark` False leaves the
+    month's notices unmarked, for a caller that marks them once it has shown them (review 1 F4)."""
     emit = emit or _quiet
     session = session_name(session)
     p = plan(job, lane=lane, roots=roots, models=models, check_dirs=check_dirs, now=now)
@@ -522,7 +542,8 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
     late = [w for w in day_warn(job.budget_usd, asked, held["day_sum_usd"], lane.max_day_usd,
                                 held["hard_usd"]) if w["code"] in warned and w["code"] not in planned]
     from apilane import month as _month
-    _month.mark(roots, [m["level"] for m in p.get("month") or [] if "level" in m], now=now)
+    if mark:
+        _month.mark(roots, levels(p), now=now)
     emit("reserved", fanout=job.id, budget_usd=job.budget_usd,
          day_sum_usd=ledger.day(roots, now=now)["sum_usd"], **({"warn": warned} if warned else {}),
          **({"late": late} if late else {}))

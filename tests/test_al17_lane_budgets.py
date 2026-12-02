@@ -617,5 +617,56 @@ class RaceTest(unittest.TestCase):
             self.assertEqual(start_of(roots, "rv").get("warn"), ["soft.day"])
 
 
+class JsonTest(unittest.TestCase):
+    """Review 1 F4: --yes --json carries the raise, the warnings and the month's notices, and the
+    month is marked said only as the JSON holds it."""
+
+    def seeded(self, tmp):
+        from apilane import config, ledger
+        r = roots_in(tmp)
+        ledger.reserve(r, fanout="old", budget_usd=90.0, max_day_usd=1e6, session="s", pid=1,
+                       pid_started=1, soft=1.5)
+        ledger.settle(r, fanout="old", spent_usd=45.0)      # today and the month at $45
+        return config.DEFAULTS._replace(enabled=True, max_month_usd=50.0)
+
+    def test_yes_json_carries_every_notice(self):
+        from apilane import month
+        with tempfile.TemporaryDirectory() as tmp:
+            ln = self.seeded(tmp)
+            plain = plan(tmp, job([sh("review", "a")], 1.0, id="rv"), ln)
+            rc, out, errs, roots = cli_run(tmp, {"budget_usd": 1.0, "shards": [sh("review", "a")]},
+                                           ln, ["--yes", "--json"])
+            self.assertEqual(rc, 0)
+            obj = json.loads(out.strip().splitlines()[-1])
+            self.assertEqual(obj["raised"], {"budget_usd": [1.0, 10.0]})
+            self.assertEqual([w["code"] for w in obj["warn"]], ["soft.day"])
+            self.assertEqual(obj["warn"], plain["warn"])
+            self.assertEqual(obj["month"], plain["month"])
+            self.assertIn(("month.level", 80), [(m["code"], m.get("level")) for m in obj["month"]])
+            self.assertEqual([c for c, f in month.notices(roots, ln) if c == "month.level"], [])
+
+    def test_a_dry_run_json_marks_nothing(self):
+        from apilane import month
+        with tempfile.TemporaryDirectory() as tmp:
+            ln = self.seeded(tmp)
+            rc, out, _errs, roots = cli_run(tmp, {"budget_usd": 1.0, "shards": [sh("review", "a")]},
+                                            ln, ["--dry-run", "--json"])
+            self.assertEqual(rc, 0)
+            self.assertIn("month", json.loads(out)["plan"])
+            self.assertEqual([f["level"] for c, f in month.notices(roots, ln) if c == "month.level"], [80])
+
+    def test_the_run_leaves_marking_to_its_caller(self):
+        from apilane import month
+        with tempfile.TemporaryDirectory() as tmp:
+            ln = self.seeded(tmp)
+            r = F.run(job([sh("review")], 1.0), lane=ln, roots=roots_in(tmp), session="s-1",
+                      claude="/x/claude", run_shard=fake_shard, wrap=lambda *a, **k: None,
+                      key=lambda: "k", ensure_probe=lambda c: {}, started=lambda pid: 1,
+                      check_dirs=lambda d, home: list(d), mark=False)
+            self.assertEqual(r.rc, 0)
+            self.assertEqual([f["level"] for c, f in month.notices(roots_in(tmp), ln)
+                              if c == "month.level"], [80])
+
+
 if __name__ == "__main__":
     unittest.main()

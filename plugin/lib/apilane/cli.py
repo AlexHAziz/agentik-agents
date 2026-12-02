@@ -175,6 +175,7 @@ def fanout(rest, roots, lane, parts, stdin, stdout, err, child=None):
         raise Usage()
     job = parts.parse(args, stdin=stdin)
     plan = parts.plan(job, lane=lane, roots=roots)
+    from apilane import fanout as _fanout
     # the job as asked runs and is handed to a detached child: its plan raises it to its floors and
     # judges the hard bounds on what it asked (al17 B1, review 1 F1)
     ends = None
@@ -206,7 +207,8 @@ def fanout(rest, roots, lane, parts, stdin, stdout, err, child=None):
             err(messages.say("no.answer"))
             return 1
     if detach:
-        return detach_run(job, roots, stdout, err, as_json, child, parts.started)
+        return detach_run(job, roots, stdout, err, as_json, child, parts.started,
+                          notes=_fanout.notices(plan))
     runs.sweep(roots, alive=parts.alive)
     # the run's folder by one exclusive mkdir, as --detach takes it, unless this is the detached
     # child of the folder's maker (its stdout is the folder's log.txt): one run a folder (R1-F2, F3)
@@ -234,7 +236,10 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
     claude = parts.find_claude()
 
     def emit(event, **fields):
-        if event == "reserved":
+        if event == "plan":
+            held["plan"] = fields.get("plan") or {}
+        elif event == "reserved":
+            held["late"] = fields.get("late") or []
             pid = os.getpid()
             runs.write(roots, job.id, "start.json", {
                 "schema": runs.START_SCHEMA, "id": job.id, "pid": pid,
@@ -265,7 +270,7 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
 
     result = parts.run(job, lane=lane, roots=roots, session=session, claude=claude, wrap=parts.wrap,
                        key=lambda: parts.key_load(roots), ensure_probe=ensure_probe,
-                       started=parts.started, emit=emit)
+                       started=parts.started, emit=emit, **({"mark": False} if as_json else {}))
     shards = list(result.shards or [])
     obj = {"schema": "agentik.fanout/1", "id": result.id, "rc": result.rc,
            "session": session, "spent_usd": result.spent_usd,
@@ -281,7 +286,12 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
         if "term" in held:
             signal.signal(signal.SIGTERM, held.pop("term"))
     if as_json:
-        stdout.write(json.dumps(obj) + "\n")
+        # review 1 F4: the JSON carries every notice the plain plan prints, and the month's are
+        # marked said for the day only once it is written
+        from apilane import fanout as _fanout, month as _month
+        stdout.write(json.dumps(dict(obj, **_fanout.notices(held.get("plan"), held.get("late")))) + "\n")
+        stdout.flush()
+        _month.mark(roots, _fanout.levels(held.get("plan") or {}))
     else:
         for n, s in enumerate(shards):
             stdout.write(messages.shard(s, wrec if n == 0 else None) + "\n")
@@ -317,11 +327,12 @@ def _text(path):
         return ""
 
 
-def detach_run(job, roots, stdout, err, as_json, child=None, started=None):
+def detach_run(job, roots, stdout, err, as_json, child=None, started=None, notes=None):
     """--detach: start `fanout - --yes` in a session of its own, then poll, never signal, until
     its start.json holds its pid (0), it is gone (1 reserved, else its own exit), or 120 s (124).
     It records its child's pid and start time in child.json, and removes only the folder it made
-    while that holds no start.json (R1-F2, F4)."""
+    while that holds no start.json (R1-F2, F4). Its --json line carries `notes`, the plan's notices
+    (review 1 F4); the child, run with --yes, prints them to its log and marks the month's."""
     from apilane import messages, proc, runs
     budget = _raised_usd(job)
     path, made = runs.make(roots, job.id)
@@ -359,7 +370,7 @@ def detach_run(job, roots, stdout, err, as_json, child=None, started=None):
             if as_json:
                 stdout.write(json.dumps({"schema": "agentik.fanout/1", "id": job.id, "pid": kid.pid,
                                          "session": start.get("session"), "tag": getattr(job, "tag", None),
-                                         "budget_usd": budget}) + "\n")
+                                         "budget_usd": budget, **(notes or {})}) + "\n")
             else:
                 stdout.write(job.id + "\n")
             stdout.flush()
