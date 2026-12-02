@@ -315,7 +315,7 @@ class PlugTest(Temp):
             want = list(want) if isinstance(want, tuple) else want   # al9b: write_repos, a list
             self.assertEqual(api["api." + k]["value"], want, k)
             self.assertIn("by hand", api["api." + k]["change"]["note"], k)
-        self.write_config("api:\n  enabled: true\n  max_day_usd: 4\n  max_fanout_usd: 2\n")
+        self.write_config("api:\n  enabled: true\n  max_day_usd: 4\n  max_fanout_usd: 20\n")
         doc = self.plug().config(roots=self.roots)
         api = {s["key"]: s for s in doc["settings"] if s["key"].startswith("api.")}
         self.assertEqual(api["api.max_day_usd"]["value"], 4.0)

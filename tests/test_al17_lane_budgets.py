@@ -126,6 +126,33 @@ class FloorTest(unittest.TestCase):
             self.assertEqual(code_of(plan, tmp, j), (None, None))
 
 
+
+class DefaultsTest(unittest.TestCase):
+    """The seat's ruling on build 1's open call: a lane with no ceilings set runs a $5 or $10 job."""
+
+    def test_the_shipped_ceilings(self):
+        from apilane import config
+        self.assertEqual((config.DEFAULTS.max_fanout_usd, config.DEFAULTS.max_day_usd), (20.0, 50.0))
+
+    def test_a_floored_job_runs_under_the_defaults(self):
+        from apilane import config
+        ln = config.DEFAULTS._replace(enabled=True)
+        for kind in ("explore", "review", "analyze", "design"):   # implement needs a repo; its floor is $10 too
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                p = plan(tmp, job([sh(kind)], 0.01), ln=ln)
+                self.assertEqual(p["budget_usd"], T.FLOORS[kind])
+                self.assertNotIn("warn", p)
+        with tempfile.TemporaryDirectory() as tmp:   # a fable review, $20, at the fan-out's ceiling
+            p = plan(tmp, job([sh("review", fable=True)], 1.0), ln=ln)
+            self.assertEqual((p["budget_usd"], p.get("warn")), (20.0, None))
+
+    def test_the_readme_says_so(self):
+        with open(os.path.join(REPO, "README.md")) as fh:
+            readme = fh.read()
+        self.assertIn("`max_fanout_usd` ($20 unless set) and `max_day_usd` ($50)", readme)
+        self.assertIn("a lane with no ceilings set runs a $5 or $10 job", readme)
+
+
 # -- B2: soft ceilings -----------------------------------------------------------------------
 
 def seed_day(roots, usd, fid="seed"):

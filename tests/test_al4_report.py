@@ -302,7 +302,7 @@ class LaneKeysTest(Home):
     def test_keys(self):
         from apilane import config
         self.assertEqual(tuple(config.lane(self.roots)),
-                         (False, 2.0, 10.0, None, None, None, (), None))    # al17 B3: the month
+                         (False, 20.0, 50.0, None, None, None, (), None))    # al17 B3: the month; the defaults $20, $50
         self.config("api:\n  enabled: true\n  max_fanout_usd: 3\n  max_day_usd: 20.5\n"
                     "  console_limit_usd: 25\n  proxy: proxy-host:3128\n  ca_file: /etc/ca.pem\n"
                     "local:\n  subagent: x\n")
@@ -692,7 +692,7 @@ class StatusVerbTest(Home):
                                    probe_read=lambda roots: {"ok": True, "cli_version": "9.9.9"}))
         self.assertFalse(out.startswith(FIRST_RUN))
         self.assertIn("Console limit: $25 by your word in the file\n", out)
-        self.assertIn("$2.00 of $10.00 today", out)
+        self.assertIn("$2.00 of $50.00 today", out)
         self.assertIn("rv-held", out)
         self.assertIn("4242", out)
         self.assertNotIn("edit-gates", out)

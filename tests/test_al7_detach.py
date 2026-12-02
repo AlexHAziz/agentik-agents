@@ -412,8 +412,8 @@ class RefuseTest(Det):
     def test_refusals(self):
         self.refused(self.mkjob("r1", 1, (("c1", "explore"),)), want=messages.say("yes.need"))
         # al17 B2: the ceilings are soft, so each refusal is past 1.5 times its ceiling
-        self.refused(self.mkjob("r2", 3.01, (("c1", "explore"),)), "--yes",
-                     want="past the fan-out's hard bound of $3.00, 1.5 times its ceiling of $2.00")
+        self.refused(self.mkjob("r2", 30.01, (("c1", "explore"),)), "--yes",   # the default $20
+                     want="past the fan-out's hard bound of $30.00, 1.5 times its ceiling of $20.00")
         ledger.reserve(self.roots, fanout="old", budget_usd=2.0, max_day_usd=3.0, session="s",
                        pid=dead_pid(), pid_started="x")
         self.refused(self.mkjob("r3", 2.51, (("c1", "explore"),)), "--yes",

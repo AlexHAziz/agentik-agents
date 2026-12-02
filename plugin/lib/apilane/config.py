@@ -18,7 +18,7 @@ import stat
 Lane = collections.namedtuple(
     "Lane", "enabled max_fanout_usd max_day_usd console_limit_usd proxy ca_file write_repos "
     "max_month_usd", defaults=(None,))
-DEFAULTS = Lane(False, 2.0, 10.0, None, None, None, ())
+DEFAULTS = Lane(False, 20.0, 50.0, None, None, None, ())   # al17: a lane with no ceilings set runs a $5 or $10 job
 KEYS = ("enabled", "max_fanout_usd", "max_day_usd", "console_limit_usd", "proxy", "ca_file",
         "write_repos", "max_month_usd")
 # al17 B3: max_month_usd, optional, never refuses: the month's pace and its 80% and 100% are said
