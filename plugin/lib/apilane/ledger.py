@@ -191,7 +191,7 @@ def _prune(roots, lines, dt):
 
 
 def reserve(roots, *, fanout, budget_usd, max_day_usd, session, pid, pid_started,
-            now=None, soft=1.0, warn=None):
+            now=None, soft=1.0, warn=None, max_month_usd=None):
     """Under the lock: refuse `id.used` or `budget.day`, the day held at `soft` times
     `max_day_usd` (al17 B2), else append the reservation, with the plan's `warn` codes when
     there are any, and sync it to disk before returning."""
@@ -215,6 +215,7 @@ def reserve(roots, *, fanout, budget_usd, max_day_usd, session, pid, pid_started
         if warn:
             line["warn"] = list(warn)
         _append(roots, line)
+        _spend(roots, lines + [line], dt, max_month_usd)
 
 
 def book(roots, *, fanout, run, type, model, state, cost_usd, estimated, now=None):
@@ -227,7 +228,7 @@ def book(roots, *, fanout, run, type, model, state, cost_usd, estimated, now=Non
                         "estimated": bool(estimated), "at": stamp(dt)})
 
 
-def settle(roots, *, fanout, spent_usd, now=None):
+def settle(roots, *, fanout, spent_usd, now=None, max_month_usd=None):
     """A fan-out's end: what it spent, on its reservation's day."""
     dt = utcnow(now)
     day = dt.strftime("%Y-%m-%d")
@@ -248,6 +249,27 @@ def settle(roots, *, fanout, spent_usd, now=None):
         _append(roots, {"schema": SCHEMA, "kind": "settle", "fanout": fanout,
                         "day": day, "at": stamp(dt),
                         "spent_usd": round(float(spent_usd), 6)})
+        _spend(roots, _read(roots), dt, max_month_usd)    # al17 B4
+
+
+SPEND = "spend.json"
+SPEND_SCHEMA = "agentik.api.spend/1"
+
+
+def _spend(roots, lines, dt, max_month_usd):
+    """al17 B4: the day's and the month's sums, for the band (agentik-session), which reads this
+    one small file rather than the log. Written under the lock at a reserve and a settle."""
+    day, name = dt.strftime("%Y-%m-%d"), dt.strftime("%Y-%m")
+    obj = {"schema": SPEND_SCHEMA, "day": day, "day_usd": _sum(lines, day)[0], "month": name,
+           "month_usd": _month_sum(lines, name), "max_month_usd": max_month_usd, "at": stamp(dt)}
+    tmp = _path(roots, SPEND + ".tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(obj, fh, sort_keys=True)
+        os.replace(tmp, _path(roots, SPEND))
+    except OSError:
+        pass
 
 
 def month(roots, *, now=None):

@@ -314,5 +314,44 @@ def plan_none(month):
         return plan(tmp, job([sh("explore")], 5.0), lane(day=1e6, month=month), now=MID)
 
 
+# -- B4: the band's field --------------------------------------------------------------------
+
+class BandTest(unittest.TestCase):
+    def spend(self, tmp, key=None):
+        with open(os.path.join(roots_in(tmp).state, "spend.json")) as fh:
+            return json.load(fh)
+
+    def test_zero_hidden_above_shown(self):
+        from apilane import report
+        with tempfile.TemporaryDirectory() as tmp:
+            r = roots_in(tmp)
+            seed_at(r, 0.0, "z")
+            sp = self.spend(tmp)
+            self.assertEqual((sp["schema"], sp["day"], sp["day_usd"]),
+                             ("agentik.api.spend/1", "2026-12-16", 0.0))
+            self.assertIsNone(report.band(sp, now=MID))
+            seed_at(r, 3.4, "a")
+            sp = self.spend(tmp)
+            self.assertEqual(report.band(sp, now=MID), "$3.40 today")
+            self.assertIsNone(report.band(sp, now=MID + datetime.timedelta(days=1)))
+            self.assertIsNone(report.band({"day_usd": 3.4}, now=MID))
+
+    def test_the_months_pace_beside_it(self):
+        from apilane import report
+        with tempfile.TemporaryDirectory() as tmp:
+            r = roots_in(tmp)
+            seed_at(r, 3.4, "a")
+            sp = dict(self.spend(tmp), max_month_usd=3100.0)
+            self.assertEqual(report.band(sp, now=MID), "$3.40 today")
+            sp["month_usd"] = 1500.01
+            self.assertEqual(report.band(sp, now=MID), "$3.40 today · month over pace")
+
+    def test_a_run_writes_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run(tmp, job([sh("explore")], 5.0), lane(month=5500.0))
+            sp = self.spend(tmp)
+        self.assertEqual((sp["day_usd"], sp["month_usd"], sp["max_month_usd"]), (0.01, 0.01, 5500.0))
+
+
 if __name__ == "__main__":
     unittest.main()

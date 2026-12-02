@@ -161,6 +161,26 @@ def line(session, roots, *, consume=False, alive=None, now=None):
     return "\n".join(out) if out else None
 
 
+def band(spend, now=None):
+    """al17 B4: the text the band owes beside its api count, from `<state>/spend.json`:
+    "$3.40 today", with " · month over pace" when the month is past its pace; None at zero, on
+    another UTC day, or for a record that is not one. The band itself is agentik-session's."""
+    if not isinstance(spend, dict) or spend.get("schema") != "agentik.api.spend/1":
+        return None
+    from apilane import ledger, month
+    dt = ledger.utcnow(now)
+    usd = _usd(spend.get("day_usd"))
+    if spend.get("day") != dt.strftime("%Y-%m-%d") or not usd > 0:
+        return None
+    text = "%s today" % _money(usd)
+    key = spend.get("max_month_usd")
+    if (isinstance(key, (int, float)) and not isinstance(key, bool) and key > 0
+            and spend.get("month") == dt.strftime("%Y-%m")
+            and month.standing(_usd(spend.get("month_usd")), key, now)["over_pace"]):
+        text += " · month over pace"
+    return text
+
+
 def _remove(path):
     try:
         os.unlink(path)

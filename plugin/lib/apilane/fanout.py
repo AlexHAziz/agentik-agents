@@ -490,7 +490,8 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
     warned = [w["code"] for w in p.get("warn") or []]
     ledger.reserve(roots, fanout=job.id, budget_usd=job.budget_usd,
                    max_day_usd=lane.max_day_usd, session=session, pid=os.getpid(),
-                   pid_started=pid_started, now=now, soft=SOFT, warn=warned)
+                   pid_started=pid_started, now=now, soft=SOFT, warn=warned,
+                   max_month_usd=getattr(lane, "max_month_usd", None))
     from apilane import month as _month
     _month.mark(roots, [m["level"] for m in p.get("month") or [] if "level" in m], now=now)
     emit("reserved", fanout=job.id, budget_usd=job.budget_usd,
@@ -523,7 +524,8 @@ def run(job, *, lane, roots, session, claude, run_shard=None, wrap=None, key=Non
             wrec = _write_end(slots[0], w, value, roots, settle_write)
             emit("write.end", run=slots[0].run, write=wrec)
         spent = round(state.pool.settled, 6)
-        ledger.settle(roots, fanout=job.id, spent_usd=spent, now=now)
+        ledger.settle(roots, fanout=job.id, spent_usd=spent, now=now,
+                      max_month_usd=getattr(lane, "max_month_usd", None))
         state.close_live()
     finally:
         for sig, handler in previous.items():
