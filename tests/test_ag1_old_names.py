@@ -284,6 +284,30 @@ class OldNames(unittest.TestCase):
         self.assertEqual(os.readlink(link), os.path.join(self.tree(run), "agentik-agents"))
         self.assertEqual(run.stderr, "")
 
+    def test_17_a_persons_renamed_link_runs_the_name_it_links_to(self):
+        # review 1 F2: through a person's link of another name to claude-fanout, or to an old
+        # name, the dispatcher runs the name in the chain, as it ran before claude-fanout linked
+        # to the dispatcher, never its own verbs
+        self.ps()
+        self.install_on(0)
+        mybin = os.path.join(self.home, "mybin")
+        os.makedirs(mybin)
+        env = {"HOME": self.home, "PATH": "/usr/bin:/bin",
+               "XDG_CACHE_HOME": os.path.join(self.home, "cache")}
+        for mine, ours in (("fan", "claude-fanout"), ("x", "agentroute")):
+            if not os.path.lexists(os.path.join(self.bin, ours)):
+                os.symlink("agentik-agents", os.path.join(self.bin, ours))
+                self.install_on(1)
+            os.symlink(os.path.join("..", "P", "bin", ours), os.path.join(mybin, "y-" + mine))
+            os.symlink("y-" + mine, os.path.join(mybin, mine))
+            got = subprocess.run([os.path.join(mybin, mine), "--help"], capture_output=True,
+                                 text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
+            want = subprocess.run([os.path.join(self.bin, ours), "--help"], capture_output=True,
+                                  text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
+            self.assertEqual((got.returncode, got.stdout, got.stderr),
+                             (want.returncode, want.stdout, want.stderr), mine)
+            self.assertNotIn("usage: agentik agents", got.stdout, mine)
+
     def test_2_an_upgrade_with_no_process_moves_every_old_link(self):
         t0 = self.tree(self.install(0))
         for name in OLD:

@@ -35,9 +35,32 @@ here=$(CDPATH= cd -P -- "$(dirname -- "$self")" >/dev/null && pwd -P) || exit 2
 # the tree it runs from and every later prune counts that tree live (packets ag1-old-name-links,
 # ih1-held-links). A link that did
 # not resolve leaves `here` the link's own folder: the tool there is the link, never execed.
-case ${0##*/} in
+# Run through a person's link of another name to one of those names, the name is the first hop
+# of the chain that bears one of the five, at most 40 hops (review 1 of ih1, F2).
+name=${0##*/}
+case $name in
+agentroute | claude-agents | claude-local | localrig | claude-fanout) ;;
+*)
+	hop=$0 n=0
+	while [ -L "$hop" ] && [ "$n" -lt 40 ]; do
+		to=$(readlink -- "$hop") || break
+		case $to in
+		/*) hop=$to ;;
+		*) hop=$(dirname -- "$hop")/$to ;;
+		esac
+		case ${hop##*/} in
+		agentroute | claude-agents | claude-local | localrig | claude-fanout)
+			name=${hop##*/}
+			break
+			;;
+		esac
+		n=$((n + 1))
+	done
+	;;
+esac
+case $name in
 agentroute | claude-agents | claude-local | localrig | claude-fanout)
-	old=${0##*/}
+	old=$name
 	if [ -L "$0" ] && [ -f "$here/$old" ] && [ ! -L "$here/$old" ]; then
 		exec "$here/$old" "$@"
 	fi
