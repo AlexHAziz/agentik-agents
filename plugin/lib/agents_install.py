@@ -182,7 +182,7 @@ def link_old(bin_dir, tree, err, names=OLD, held=()):
 
 
 def main(argv=None, out=sys.stdout, err=sys.stderr, lane=None):
-    parser = argparse.ArgumentParser(prog="agentik-agents install-cli",
+    parser = argparse.ArgumentParser(prog="agentik agents install-cli",
                                      description="Freeze this plugin's lib/, write the launcher, "
                                      "the agentik door and the old names' links.")
     parser.add_argument("--prefix", help="the install's root (default ~/.local)")

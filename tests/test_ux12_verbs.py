@@ -79,6 +79,16 @@ class UsageNames(Home):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue(p.stdout.startswith("usage: agentik agents route"), p.stdout[:200])
 
+    def test_install_cli_help(self):
+        """Review 1's F2: install-cli's usage, help and error alike."""
+        p = self.sh("install-cli", "--help")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(p.stdout.startswith("usage: agentik agents install-cli"), p.stdout[:200])
+        p = self.sh("install-cli", "--bogus")
+        self.assertEqual(p.returncode, 2)
+        self.assertTrue(p.stderr.startswith("usage: agentik agents install-cli"), p.stderr)
+        self.assertIn("agentik agents install-cli: error:", p.stderr)
+
     def test_bad_flag(self):
         p = self.sh("status", "--bogus")
         self.assertEqual(p.returncode, 2)
