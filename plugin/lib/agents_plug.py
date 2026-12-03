@@ -793,9 +793,15 @@ def fault(schema, e):
                       "remedy": REMEDY}}
 
 
-def main(argv=None, out=sys.stdout, err=sys.stderr):
+def main(argv=None, out=None, err=None):
     """Each read prints one object and a newline; any fault inside one is §2's answer, exit 2,
-    never a traceback (review 1, R1-F1). `lane` exits 3 on a fault, so no fault reads as 1."""
+    never a traceback (review 1, R1-F1). `lane` exits 3 on a fault, so no fault reads as 1.
+    With fd 1 closed at start (`>&-`), which Python leaves `sys.stdout` None, `out` is the null
+    device, so each read ends with its own code; `sys.stdout` stays None (ab1 R1, its F1)."""
+    out = sys.stdout if out is None else out
+    if out is None:
+        out = open(os.devnull, "w")
+    err = sys.stderr if err is None else err
     argv = sys.argv[1:] if argv is None else argv
     version, args = (argv[0], argv[1:]) if argv else ("0.0.0-unknown", [])
     if args == ["lane"]:

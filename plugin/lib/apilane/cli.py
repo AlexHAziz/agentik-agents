@@ -54,6 +54,18 @@ class Parts:
         return fn
 
 
+class Shut:
+    """stdout where fd 1 was closed at start (`>&-`), which Python leaves None: each write goes
+    nowhere, so a verb ends with its own code, and `--help` goes to stderr, where Python sends
+    a help while `sys.stdout` is None (packet ab1-brokenpipe R1, its F1)."""
+
+    def write(self, text):
+        return len(text)
+
+    def flush(self):
+        pass
+
+
 class Usage(Exception):
     pass
 
@@ -76,6 +88,7 @@ def verb_words(argv):
 def main(argv, *, roots=None, parts=None, stdin=None, stdout=None, stderr=None, child=None):
     stdin = sys.stdin if stdin is None else stdin
     stdout = sys.stdout if stdout is None else stdout
+    stdout = Shut() if stdout is None else stdout
     stderr = sys.stderr if stderr is None else stderr
     from apilane import config, messages, paths
 
@@ -123,6 +136,8 @@ def main(argv, *, roots=None, parts=None, stdin=None, stdout=None, stderr=None, 
         return 2
     if not lane.enabled:
         err(messages.say("off", verb=verb_words(argv), config=paths.tilde(roots.config, roots.home)))
+        if argv == ["api", "status"]:
+            _live_rows(roots, Parts() if parts is None else parts, stdout)
         return 2
     parts = Parts() if parts is None else parts
     try:
@@ -166,7 +181,10 @@ def _stamp():
 def fanout(rest, roots, lane, parts, stdin, stdout, err, child=None):
     from apilane import messages, report, runs
     if rest[:1] in (["--help"], ["-h"]):
-        stdout.write(messages.say("fanout.help") + "\n")
+        if isinstance(stdout, Shut):
+            err(messages.say("fanout.help"))
+        else:
+            stdout.write(messages.say("fanout.help") + "\n")
         return 0
     dry, yes, as_json = (f in rest for f in VERB_FLAGS)
     detach = DETACH in rest
@@ -253,13 +271,15 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
                 err(messages.say(w["code"], **{k: v for k, v in w.items() if k != "code"}))
             err(messages.say("reserved", **fields))
         elif event in ("shard.start", "shard.end"):
-            line = report.line(session, roots, alive=parts.alive)
+            line = report.line(session, roots, alive=parts.alive,   # the shard starting counts (ab1 R3)
+                               starting=fields.get("run") if event == "shard.start" else None)
             if line:
                 err(line)
         elif event == "done":
             # from the run's return to the write of fanout.json a settled run keeps its record
             if threading.current_thread() is threading.main_thread():
                 held["term"] = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            held["exclude"] = fields.get("exclude")
             err(messages.say("done", **fields))
 
     def ensure_probe(path):
@@ -282,7 +302,10 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
     if wrec is not None and obj["shards"]:
         obj["shards"][0]["write"] = wrec
     try:
-        runs.write(roots, result.id, "fanout.json", dict(obj, tag=getattr(job, "tag", None), ended=_stamp()))
+        # the done line's note rides in the record too, so a detached run's `wait` says it (ab1 R2)
+        note = {"exclude": held["exclude"]} if held.get("exclude") else {}
+        runs.write(roots, result.id, "fanout.json", dict(obj, tag=getattr(job, "tag", None),
+                                                          ended=_stamp(), **note))
     except runs.RunError:
         pass
     finally:
@@ -548,6 +571,20 @@ def run_verbs(picked, roots, parts, stdout, err):
     return show(verb, res, as_json, timeout, stdout, err)
 
 
+def _live_rows(roots, parts, stdout):
+    """`api status` off: the runs `fanout status --all` lists that are live, `running` or
+    `starting`, one status line each; none, nothing (ab1 R4)."""
+    from apilane import runs
+    try:
+        rows = runs.status(roots, None, every_run=True, session=session_id(), alive=parts.alive)
+    except runs.RunError:
+        return
+    for r in rows:
+        if r["state"] in ("running", "starting"):
+            stdout.write(status_line(r) + "\n")
+    stdout.flush()
+
+
 def show(verb, res, as_json, timeout, stdout, err):
     """What `wait` and `stop` print: the id first, then the run's end or its state."""
     from apilane import messages, runs
@@ -565,7 +602,8 @@ def show(verb, res, as_json, timeout, stdout, err):
                 if isinstance(s, dict):
                     stdout.write(messages.shard(_shard(s), s.get("write")) + "\n")
         err(messages.say("done", fanout=fid, ok=row["shards_ok"], failed=row["shards_failed"],
-                         spent_usd=end.get("spent_usd"), budget_usd=end.get("budget_usd")))
+                         spent_usd=end.get("spent_usd"), budget_usd=end.get("budget_usd"),
+                         exclude=end.get("exclude")))
         rc = end.get("rc") if end.get("rc") in (0, 1) else 1
     else:
         stdout.write((json.dumps(row) if as_json else fid) + "\n")
