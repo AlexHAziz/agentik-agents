@@ -54,6 +54,18 @@ class Parts:
         return fn
 
 
+class Shut:
+    """stdout where fd 1 was closed at start (`>&-`), which Python leaves None: each write goes
+    nowhere, so a verb ends with its own code, and `--help` goes to stderr, where Python sends
+    a help while `sys.stdout` is None (packet ab1-brokenpipe R1, its F1)."""
+
+    def write(self, text):
+        return len(text)
+
+    def flush(self):
+        pass
+
+
 class Usage(Exception):
     pass
 
@@ -76,6 +88,7 @@ def verb_words(argv):
 def main(argv, *, roots=None, parts=None, stdin=None, stdout=None, stderr=None, child=None):
     stdin = sys.stdin if stdin is None else stdin
     stdout = sys.stdout if stdout is None else stdout
+    stdout = Shut() if stdout is None else stdout
     stderr = sys.stderr if stderr is None else stderr
     from apilane import config, messages, paths
 
@@ -168,7 +181,10 @@ def _stamp():
 def fanout(rest, roots, lane, parts, stdin, stdout, err, child=None):
     from apilane import messages, report, runs
     if rest[:1] in (["--help"], ["-h"]):
-        stdout.write(messages.say("fanout.help") + "\n")
+        if isinstance(stdout, Shut):
+            err(messages.say("fanout.help"))
+        else:
+            stdout.write(messages.say("fanout.help") + "\n")
         return 0
     dry, yes, as_json = (f in rest for f in VERB_FLAGS)
     detach = DETACH in rest
@@ -883,17 +899,15 @@ def doctor_block(roots, lane, parts):
 def _closed_pipe(run):
     """`run()`'s code, or 141, the shell's code for a closed pipe, where stdout's reader has left
     (packet ux12-agents-verbs R3): stdout then points at the null device, so the exit's flush
-    says nothing. A stdout closed at start (`>&-`), which Python leaves None, points at the null
-    device before `run()`, so each write goes nowhere and the entry's own code stands (packet
-    ab1-brokenpipe R1). No traceback; SIGPIPE keeps Python's ignore, so a socket's closed peer
-    stays an exception."""
-    if sys.stdout is None:
-        sys.stdout = open(os.devnull, "w")
+    says nothing. A stdout closed at start (`>&-`) is None, left as Python leaves it, so the
+    entry's own code stands (review 1's F1). No traceback; SIGPIPE keeps Python's ignore, so a
+    socket's closed peer stays an exception."""
     try:
         try:
             return run()
         finally:
-            sys.stdout.flush()
+            if sys.stdout is not None:      # None where fd 1 was closed at start (`>&-`)
+                sys.stdout.flush()
     except BrokenPipeError:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 141

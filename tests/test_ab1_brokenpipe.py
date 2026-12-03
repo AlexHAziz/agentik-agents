@@ -129,6 +129,35 @@ class GoneReader(Lane):
                 self.assertEqual((rc, err), (141, ""))
 
 
+class HelpShut(Lane):
+    """Review 1's F1: one rule for `--help` with fd 1 closed (`>&-`) across the agents entry
+    points, main's: the help on stderr, where Python sends it while `sys.stdout` is None, the
+    entry's own code, no traceback."""
+
+    def test_help(self):
+        cfg = os.path.join(self.home, ".config", "agentik", "agents", "config.yaml")
+        os.makedirs(os.path.dirname(cfg))
+        with open(cfg, "w") as fh:
+            fh.write("api:\n  enabled: true\n")
+        for argv, code, first in (
+                ([PY, os.path.join(LIB, "claude-agents"), "--help"], 0, "usage: agentik agents"),
+                ([PY, os.path.join(LIB, "claude-agents"), "status", "--help"], 0,
+                 "usage: agentik agents status"),
+                ([PY, U.RUNNER, "status", "--help"], 0, "usage: agentik agents status"),
+                ([PY, U.RUNNER, "route", "--help"], 0, "usage: agentik agents route"),
+                ([PY, U.RUNNER, "install-cli", "--help"], 0, "usage: agentik agents install-cli"),
+                ([PY, os.path.join(LIB, "agentroute"), "--help"], 0, "usage: agentik agents route"),
+                ([PY, os.path.join(LIB, "agents_install.py"), "--help"], 0,
+                 "usage: agentik agents install-cli"),
+                ([PY, os.path.join(LIB, "agents_plug.py"), "1.0", "--help"], 2, "usage:"),
+                (self.lane("fanout", "--help"), 0, M.say("fanout.help").splitlines()[0])):
+            with self.subTest(argv=" ".join(os.path.basename(a) for a in argv[-3:])):
+                rc, err = self.shut(argv)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(rc, code, err[-300:])
+                self.assertTrue(err.startswith(first), err[:300])
+
+
 # -- R2, R3: the fan-out's own lines, in process; its run a stand-in ---------------------------
 
 from apilane import cli as CLI  # noqa: E402
