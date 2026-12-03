@@ -861,15 +861,17 @@ def doctor_block(roots, lane, parts):
 def _closed_pipe(run):
     """`run()`'s code, or 141, the shell's code for a closed pipe, where stdout's reader has left
     (packet ux12-agents-verbs R3): stdout then points at the null device, so the exit's flush
-    says nothing. A stdout closed at start (`>&-`) is None, left as Python leaves it, so the
-    entry's own code stands (review 1's F1). No traceback; SIGPIPE keeps Python's ignore, so a
-    socket's closed peer stays an exception."""
+    says nothing. A stdout closed at start (`>&-`), which Python leaves None, points at the null
+    device before `run()`, so each write goes nowhere and the entry's own code stands (packet
+    ab1-brokenpipe R1). No traceback; SIGPIPE keeps Python's ignore, so a socket's closed peer
+    stays an exception."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w")
     try:
         try:
             return run()
         finally:
-            if sys.stdout is not None:      # None where fd 1 was closed at start (`>&-`)
-                sys.stdout.flush()
+            sys.stdout.flush()
     except BrokenPipeError:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 141
