@@ -18,12 +18,13 @@
 self=$(readlink -f -- "$0" 2>/dev/null) || self=$0
 here=$(CDPATH= cd -P -- "$(dirname -- "$self")" >/dev/null && pwd -P) || exit 2
 
-# Run by an old name, a link install-cli wrote to this file in a frozen tree, until 2026-12-31:
-# the tool beside it, by its real path, so the process's command line names the tree it runs
-# from and every later prune counts that tree live (packet ag1-old-name-links). A link that did
+# Run by an old name or claude-fanout, a link install-cli wrote to this file in a frozen tree,
+# until 2026-12-31: the tool beside it, by its real path, so the process's command line names
+# the tree it runs from and every later prune counts that tree live (packets ag1-old-name-links,
+# ih1-held-links). A link that did
 # not resolve leaves `here` the link's own folder: the tool there is the link, never execed.
 case ${0##*/} in
-agentroute | claude-agents | claude-local | localrig)
+agentroute | claude-agents | claude-local | localrig | claude-fanout)
 	old=${0##*/}
 	if [ -L "$0" ] && [ -f "$here/$old" ] && [ ! -L "$here/$old" ]; then
 		exec "$here/$old" "$@"

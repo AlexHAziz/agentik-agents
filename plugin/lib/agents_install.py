@@ -13,7 +13,9 @@ in the bin dir and that tree still stands: the prune counts that process's tree 
 link alone. They stay until
 2026-12-31. A person's own file under one of the names
 is left byte for byte and named in one stderr line, exit 0. While the API lane is on, a fifth,
-claude-fanout, links to the lane's forward on any machine (packet al6, design/21 item 12), and a
+claude-fanout, links to the dispatcher in the frozen tree on any machine, which execs the lane's
+forward beside it by its real path, and is held in its old form as the four are (packet al6,
+design/21 item 12; packet ih1-held-links R2), and a
 path of that name that is not a link is left and named, exit 1; while the lane is off, a path of
 that name is not touched.
 Where a newer command install-cli placed stands, nothing is written and no link moves: the one
@@ -101,15 +103,15 @@ def lane_on(err):
 
 
 def link_old(bin_dir, tree, err, names=OLD, held=()):
-    """Each name in bin_dir to the tree: an old name to the dispatcher there, only where its link
-    stands already and is not in `held`; claude-fanout to its own file, wherever no file holds it.
+    """Each name in bin_dir to the dispatcher in the tree, unless in `held`: an old name only where
+    its link stands already; claude-fanout wherever no file holds it.
     (linked, left, passed): the names linked, those it could not link, and the old names a
     person's own file holds, left as they are."""
     linked, left, passed = [], [], []
     # The freeze writes 0644 but for the runner and the door, and the dispatcher runs each tool
     # from the tree whether its old name links or not (a1 F1): every chmod before any link. An old
     # name runs the dispatcher itself, so it is made executable too.
-    old = [n for n in names if n in OLD]
+    old = [n for n in names if n in OLD + (FORWARD,)]
     for name in ([DISPATCHER] if old else []) + list(names):
         try:
             os.chmod(os.path.join(tree, name), 0o755)
@@ -118,7 +120,7 @@ def link_old(bin_dir, tree, err, names=OLD, held=()):
             left.extend(old if name == DISPATCHER else [name])
     for name in names:
         path = os.path.join(bin_dir, name)
-        target = os.path.join(tree, DISPATCHER if name in OLD else name)
+        target = os.path.join(tree, DISPATCHER)
         if name in left or name in held:
             continue
         if name in OLD and not agentik_install._old_link(bin_dir, name):
@@ -173,11 +175,11 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, lane=None):
         print(line, file=out)
     bin_dir = os.path.dirname(done["launcher"])
     names = OLD + (FORWARD,) if (lane_on(err) if lane is None else lane) else OLD
-    held = held_old(bin_dir, os.path.dirname(done["tree"]))
+    held = held_old(bin_dir, os.path.dirname(done["tree"]), names)
     linked, left, passed = link_old(bin_dir, done["tree"], err, names, held)
     if held:
         print("kept %s in %s -> its tree: a running process started by that name runs from it; "
-              "an install after it ends moves it" % (", ".join(n for n in OLD if n in held), bin_dir),
+              "an install after it ends moves it" % (", ".join(n for n in names if n in held), bin_dir),
               file=out)
     if passed:
         print("install-cli: left %s in %s as it is: not a link, so no old name's to refresh"

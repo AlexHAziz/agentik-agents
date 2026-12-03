@@ -174,6 +174,49 @@ class OldNames(unittest.TestCase):
         self.assertEqual(os.readlink(link), os.path.join(self.tree(run), "agentik-agents"))
         self.assertFalse(os.path.exists(t0))
 
+    def install_on(self, i):
+        """install-cli of copy `i` with the API lane on, which links claude-fanout on any machine."""
+        plugin = self.plugins[i]
+        code = ("import sys; sys.path.insert(0, %r); import agents_install; "
+                "sys.exit(agents_install.main(['--prefix', %r], lane=True))"
+                % (os.path.join(plugin, "lib"), self.prefix))
+        env = dict(self.env(plugin), XDG_CACHE_HOME=os.path.join(self.home, "cache"))
+        run = subprocess.run(["/usr/bin/python3", "-c", code], env=env, capture_output=True,
+                             text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return run
+
+    def test_13_the_forward_links_to_the_dispatcher(self):
+        # packet ih1-held-links R2 (n64): claude-fanout links to the dispatcher in the newest tree,
+        # as the four old names do, and runs as `fanout --yes` there; an old-form link is held
+        # while a process runs through it and moves once none does
+        fwd = os.path.join(self.bin, "claude-fanout")
+        self.ps()
+        t0 = self.tree(self.install_on(0))
+        self.assertEqual(os.readlink(fwd), os.path.join(t0, "agentik-agents"))
+        env = {"HOME": self.home, "PATH": "/usr/bin:/bin",
+               "XDG_CACHE_HOME": os.path.join(self.home, "cache")}
+        got = subprocess.run([fwd, "--help"], capture_output=True, text=True, env=env,
+                             stdin=subprocess.DEVNULL, timeout=60)
+        want = subprocess.run(["/bin/sh", os.path.join(t0, "agentik-agents"), "fanout", "--yes",
+                               "--help"], capture_output=True, text=True, env=env,
+                              stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual((got.returncode, got.stdout, got.stderr),
+                         (want.returncode, want.stdout, want.stderr))
+        self.assertTrue(got.stdout or got.stderr)
+        os.unlink(fwd)
+        os.symlink(os.path.join(t0, "claude-fanout"), fwd)
+        self.ps("  4242 /bin/sh %s --budget-usd 2" % fwd)
+        for i in (1, 2, 3):
+            run = self.install_on(i)
+            self.assertTrue(os.path.isdir(t0), i)
+            self.assertEqual(os.readlink(fwd), os.path.join(t0, "claude-fanout"), i)
+            self.assertIn("kept claude-fanout in %s -> its tree" % self.bin, run.stdout)
+        self.ps()
+        run = self.install_on(3)
+        self.assertEqual(os.readlink(fwd), os.path.join(self.tree(run), "agentik-agents"))
+        self.assertFalse(os.path.exists(t0))
+
     def test_2_an_upgrade_with_no_process_moves_every_old_link(self):
         t0 = self.tree(self.install(0))
         for name in OLD:

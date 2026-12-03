@@ -804,14 +804,16 @@ def write_check(roots, lane):
 
 
 def old_forward(path=None):
-    """A claude-fanout on PATH that is not this tool's forward (packet al6, R4), or None."""
+    """A claude-fanout on PATH that is not this tool's forward (packet al6, R4), or None. Its
+    forward is the file beside this lane, or the dispatcher there, which install-cli links it to
+    (packet ih1-held-links R2)."""
     import shutil
     found = shutil.which("claude-fanout", path=path)
     if not found:
         return None
-    mine = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
-                        "claude-fanout")
-    return None if os.path.realpath(found) == os.path.realpath(mine) else found
+    lib = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    mine = {os.path.realpath(os.path.join(lib, n)) for n in ("claude-fanout", "agentik-agents")}
+    return None if os.path.realpath(found) in mine else found
 
 
 def doctor_block(roots, lane, parts):

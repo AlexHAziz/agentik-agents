@@ -192,6 +192,10 @@ class ForwardTest(Temp):
         os.unlink(os.path.join(self.bin, "claude-fanout"))
         os.symlink(os.path.join(LIB, "claude-fanout"), os.path.join(self.bin, "claude-fanout"))
         self.assertIsNone(cli.old_forward(path=self.bin))
+        # packet ih1-held-links R2: the dispatcher's form is this tool's forward too
+        os.unlink(os.path.join(self.bin, "claude-fanout"))
+        os.symlink(os.path.join(LIB, "agentik-agents"), os.path.join(self.bin, "claude-fanout"))
+        self.assertIsNone(cli.old_forward(path=self.bin))
         self.assertIsNone(cli.old_forward(path=os.path.join(self.t, "none")))
 
 
