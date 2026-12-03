@@ -235,5 +235,41 @@ class StartLine(Fore):
         self.assertFalse([l for l in lines if "0 agents running" in l], lines)
 
 
+class OffStatus(Fore):
+    """R4: `api status` with the lane off: the off line, then the live runs `fanout status --all`
+    lists; none, nothing more."""
+
+    def plant(self, fid, pid, ended=False):
+        d = os.path.join(self.roots.state, "fanouts", fid)
+        os.makedirs(d)
+        with open(os.path.join(d, "start.json"), "w") as fh:
+            json.dump({"schema": "agentik.fanout.start/1", "id": fid, "pid": pid,
+                       "pid_started": "t-made-up", "session": SESSION, "tag": None,
+                       "budget_usd": 1.0, "at": U.stamp(time.time() - 60)}, fh)
+        if ended:
+            with open(os.path.join(d, "fanout.json"), "w") as fh:
+                json.dump({"schema": "agentik.fanout/1", "id": fid, "rc": 0, "session": SESSION,
+                           "spent_usd": 0.1, "budget_usd": 1.0, "tag": None, "shards": [],
+                           "ended": U.stamp(time.time() - 30)}, fh)
+
+    def test_off(self):
+        with open(self.roots.config, "w") as fh:
+            fh.write("api:\n  enabled: false\n")
+        rc, out, err = self.cli(["api", "status"], Parts(self))
+        self.assertEqual((rc, out, len(err)), (2, "", 1), err)
+        off = err
+        self.plant("ab1-made-up-ended", os.getpid(), ended=True)
+        self.plant("ab1-made-up-lost", 999999)
+        rc, out, err = self.cli(["api", "status"], Parts(self))
+        self.assertEqual((rc, out, err), (2, "", off))
+        self.plant("ab1-made-up-live", os.getpid())
+        rc, out, err = self.cli(["api", "status"], Parts(self))
+        self.assertEqual((rc, err), (2, off))
+        every = self.cli(["fanout", "status", "--all"], Parts(self))[1].splitlines()
+        self.assertEqual(out.splitlines(), [l for l in every if l.startswith("ab1-made-up-live ")])
+        self.assertEqual(len(out.splitlines()), 1, out)
+        self.assertIn(" running ", out)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -123,6 +123,8 @@ def main(argv, *, roots=None, parts=None, stdin=None, stdout=None, stderr=None, 
         return 2
     if not lane.enabled:
         err(messages.say("off", verb=verb_words(argv), config=paths.tilde(roots.config, roots.home)))
+        if argv == ["api", "status"]:
+            _live_rows(roots, Parts() if parts is None else parts, stdout)
         return 2
     parts = Parts() if parts is None else parts
     try:
@@ -551,6 +553,20 @@ def run_verbs(picked, roots, parts, stdout, err):
             err(text)
         return 124 if e.code == "run.starting" else 2
     return show(verb, res, as_json, timeout, stdout, err)
+
+
+def _live_rows(roots, parts, stdout):
+    """`api status` off: the runs `fanout status --all` lists that are live, `running` or
+    `starting`, one status line each; none, nothing (ab1 R4)."""
+    from apilane import runs
+    try:
+        rows = runs.status(roots, None, every_run=True, session=session_id(), alive=parts.alive)
+    except runs.RunError:
+        return
+    for r in rows:
+        if r["state"] in ("running", "starting"):
+            stdout.write(status_line(r) + "\n")
+    stdout.flush()
 
 
 def show(verb, res, as_json, timeout, stdout, err):
