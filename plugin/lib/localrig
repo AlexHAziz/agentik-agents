@@ -83,6 +83,9 @@ ROUTER_LISTEN=${AGENTROUTE_LISTEN:-127.0.0.1:8787}
 mkdir -p -- "$STATE" "$CONF_DIR"; chmod 700 "$STATE" "$CONF_DIR"   # BSD chmod rejects a bare --
 
 die()  { printf '%s: %s\n' "$PROG" "$1" >&2; exit "${2:-1}"; }
+# A usage error opens with `agentik agents rig`, the name a person types, whatever $0 is
+# (packet ux12-agents-verbs, review 1's F3); the other errors keep $PROG.
+misuse() { printf '%s: %s\n' "$RIG" "$1" >&2; exit "${2:-1}"; }
 
 # ---------------------------------------------------------------- credentials
 # Local backend keys are NOT cloud credentials: they stop a stray process on this machine
@@ -327,7 +330,7 @@ keys_cmd() {
       note "restart the backend to pick it up:  $RIG down llama && $RIG up llama" ;;
     set)
       local name=${2:-}; local yk
-      [[ -n "$name" ]] || die "usage: $RIG keys set <provider>   (llama, unsloth, or any backend you route to)"
+      [[ -n "$name" ]] || misuse "usage: $RIG keys set <provider>   (llama, unsloth, or any backend you route to)"
       [[ "$name" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || die "provider name must be alphanumeric: got '$name'"
       yk=$(yaml_key_for "$name")
       local v; read -r -s -p "value for $yk (input hidden): " v; echo >&2
@@ -338,7 +341,7 @@ keys_cmd() {
       local k; k=$(grep -oE 'sk-unsloth-[A-Za-z0-9_-]+' "$STATE/unsloth.log" 2>/dev/null | tail -1 || true)
       [[ -n "$k" ]] || die "no Unsloth key found in $STATE/unsloth.log (start it once with \`$RIG up unsloth\`)"
       sops_set unsloth_api_key "$k"; note "captured the running Unsloth key into sops" ;;
-    *) die "usage: $RIG keys status|init|set llama|unsloth|sync-unsloth" ;;
+    *) misuse "usage: $RIG keys status|init|set llama|unsloth|sync-unsloth" ;;
   esac
 }
 
@@ -372,18 +375,18 @@ restart_router() {
 }
 
 case "${1:-}" in
-  up) shift; [[ $# -ge 1 ]] || die "usage: $RIG up llama|flash|unsloth|mlx [more...]"
+  up) shift; [[ $# -ge 1 ]] || misuse "usage: $RIG up llama|flash|unsloth|mlx [more...]"
       for b in "$@"; do case "$b" in llama) up_llama;; flash) up_flash;; unsloth) up_unsloth;; mlx) up_mlx;; *) die "unknown backend $b (llama|flash|mlx|unsloth)";; esac; done
       note "the running router will NOT see this until: $RIG restart-router" ;;
   down) shift; if [[ $# -eq 0 ]]; then for b in llama flash unsloth mlx; do down_one "$b"; done; else for b in "$@"; do down_one "$b"; done; fi
         note "the running router will NOT see this until: $RIG restart-router" ;;
   keys) shift; keys_cmd "${@:-status}" ;;
-  default) shift; [[ $# -eq 1 ]] || die "usage: $RIG default llama|flash|mlx|unsloth"; set_default "$1"
+  default) shift; [[ $# -eq 1 ]] || misuse "usage: $RIG default llama|flash|mlx|unsloth"; set_default "$1"
            note "the running router will NOT see this until: $RIG restart-router" ;;
   status) status ;;
   restart-router) restart_router ;;
   -h|--help|help) usage; exit 0 ;;
   --version) printf '%s (agentik-agents)\n' "$PROG"; exit 0 ;;
   "") usage; exit 0 ;;
-  *) die "unknown command: $1 (try: $RIG --help)" 2 ;;
+  *) misuse "unknown command: $1 (try: $RIG --help)" 2 ;;
 esac

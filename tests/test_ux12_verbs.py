@@ -89,6 +89,17 @@ class UsageNames(Home):
         self.assertTrue(p.stderr.startswith("usage: agentik agents install-cli"), p.stderr)
         self.assertIn("agentik agents install-cli: error:", p.stderr)
 
+    def test_rig_usage_errors(self):
+        """Review 1's F3: rig's usage errors open with `agentik agents rig`, never `localrig:`."""
+        for argv, code in ((["up"], 1), (["default"], 1), (["keys", "set"], 1),
+                           (["keys", "bogus"], 1), (["bogus"], 2)):
+            with self.subTest(argv=argv):
+                p = self.sh("rig", *argv)
+                self.assertEqual(p.returncode, code, p.stderr)
+                self.assertTrue(p.stderr.startswith("agentik agents rig: "), p.stderr)
+                for old in OLD:
+                    self.assertNotIn(old, p.stderr)
+
     def test_bad_flag(self):
         p = self.sh("status", "--bogus")
         self.assertEqual(p.returncode, 2)
