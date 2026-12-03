@@ -197,6 +197,9 @@ def fanout(rest, roots, lane, parts, stdin, stdout, err, child=None):
             stdout.write(ends + "\n")
     stdout.flush()
     if dry:
+        from apilane import key as _key
+        if _key.missing(roots):
+            err(messages.say("dry.key", none=messages.say("key.none", store=roots.store)))
         return 0
     if not yes:
         if not (hasattr(stdin, "isatty") and stdin.isatty()):

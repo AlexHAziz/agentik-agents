@@ -92,6 +92,10 @@ class Home(unittest.TestCase):
         with open(self.roots.config, mode) as fh:
             fh.write(text)
 
+    def stored(self):
+        os.makedirs(os.path.dirname(self.roots.store), exist_ok=True)
+        open(self.roots.store, "w").close()
+
     def live(self, session, fanout, **kw):
         rec = {"schema": "agentik.api.live/1", "fanout": fanout, "pid": 100, "pid_started": "t0",
                "session": session, "budget_usd": 2.0, "spent_usd": 0.0, "queued": 0,
@@ -473,6 +477,7 @@ class HookTest(Home):
         self.assertIsNone(self.hook("SessionStart"))
         self.assertIsNone(self.hook("UserPromptSubmit", prompt))
         self.config("api:\n  enabled: true\n")
+        self.stored()
         self.assertEqual(self.hook("SessionStart"), ITEM11)
         self.assertEqual(len(ITEM11.encode()), 569)   # A2-12's length (packet al7): 450, al16 T4: 554, al17 B5: 569
         self.config("api:\n  enabled: false\n")
@@ -484,6 +489,18 @@ class HookTest(Home):
         got = self.hook("SessionStart")
         self.assertIn(self.roots.config, got)
         self.assertIn("line 2", got)
+
+    def test_no_key_no_line(self):      # lk1 A1: the store's existence alone, no process started
+        self.config("api:\n  enabled: true\n")
+        with mock.patch("subprocess.Popen", side_effect=AssertionError("a process")):
+            self.assertIsNone(self.hook("SessionStart"))
+            self.stored()
+            self.assertEqual(self.hook("SessionStart"), ITEM11)
+            folder = os.path.dirname(self.roots.store)
+            self.addCleanup(os.chmod, folder, 0o700)
+            for path in (self.roots.store, folder):     # one that cannot be read is as before
+                os.chmod(path, 0)
+                self.assertEqual(self.hook("SessionStart"), ITEM11)
 
     def sh_hook(self, event, data, env=None):
         log = os.path.join(self.home, "rec.log")
@@ -597,6 +614,16 @@ class CliOnTest(Home):
         self.assertEqual([n for n in parts.names() if n != "wall_backend"], ["parse", "plan"])
         self.assertIn("rv-auth", out)
         self.assertEqual(parts.calls[1][1], (["job.json"],))
+
+    def test_dry_run_no_key(self):      # lk1 A2: one line on stderr, all else as before
+        from apilane import messages
+        line = messages.say("dry.key", none=messages.say("key.none", store=self.roots.store))
+        for argv in (["fanout", "j", "--dry-run"], ["fanout", "j", "--dry-run", "--json"]):
+            rc, out, err = cli_run(argv, self.roots, on_parts())
+            self.assertEqual((rc, err), (0, line + "\n"))
+            self.stored()
+            self.assertEqual(cli_run(argv, self.roots, on_parts()), (0, out, ""))
+            os.unlink(self.roots.store)
 
     def test_limit_note(self):
         from apilane import messages

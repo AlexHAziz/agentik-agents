@@ -1,7 +1,7 @@
 """The API lane's hook, in Python (design/21 items 11, 16, 17, 22).
 
 `hooks/api-lane` starts this once, with -I, only when its cheap sh test passed: the event's name is
-the argument and the event is on stdin. At SessionStart: on, item 11's sentence (or, where no wall
+the argument and the event is on stdin. At SessionStart: on with a key, item 11's (or, where no wall
 is proved, the platform's line); refused, one line with the file and line; off, nothing. At
 UserPromptSubmit: the session's report line, whatever the switch says. Under a HOME that is not
 the account's it prints nothing. It exits 0 always and writes no bytecode beside itself.
@@ -45,6 +45,9 @@ def main(event, text, *, roots=None, backend=None, out=None):
             if backend() is None:
                 _say(out, event, messages.say("hook.platform", platform=platform.system()))
             else:
+                from apilane import key
+                if key.missing(roots):      # on by the switch, but a run would refuse
+                    return 0
                 text = messages.say("hook.on")
                 if getattr(lane, "write_repos", ()):    # design/32 A5
                     text += " " + messages.say("hook.write")

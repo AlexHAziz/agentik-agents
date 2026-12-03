@@ -39,6 +39,7 @@ TEXTS = {
                 "name a project folder instead. Nothing ran." % DOOR,
     "key.none": "%s: no API key is stored at {store}. At a terminal, run: agentik agents api key "
                 "set" % DOOR,
+    "dry.key": "dry run: the run itself would refuse: {none}",
     "key.tools": "%s: {tool} is not on PATH, and the key's store needs it; install it, then run "
                  "the command again." % DOOR,
     "key.decrypt": "%s: the key's store did not decrypt (exit {rc}); check the age identity, or "
