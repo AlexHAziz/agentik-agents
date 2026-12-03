@@ -253,7 +253,8 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
                 err(messages.say(w["code"], **{k: v for k, v in w.items() if k != "code"}))
             err(messages.say("reserved", **fields))
         elif event in ("shard.start", "shard.end"):
-            line = report.line(session, roots, alive=parts.alive)
+            line = report.line(session, roots, alive=parts.alive,   # the shard starting counts (ab1 R3)
+                               starting=fields.get("run") if event == "shard.start" else None)
             if line:
                 err(line)
         elif event == "done":

@@ -76,8 +76,9 @@ def _run(roots, run):
     return _read(os.path.join(roots.state, "runs", run, "run.json"))
 
 
-def _running(roots, rec, alive):
-    """[(run id, type, run.json)] of the record's runs whose process lives."""
+def _running(roots, rec, alive, starting=None):
+    """[(run id, type, run.json)] of the record's runs whose process lives; the run `starting`
+    counts while its run.json is not yet written (ab1 R3)."""
     found = []
     for item in rec.get("running") or []:
         if not isinstance(item, dict):
@@ -85,6 +86,8 @@ def _running(roots, rec, alive):
         run = _run(roots, item.get("run"))
         if run and alive(run.get("pid"), run.get("pid_started")):
             found.append((item.get("run"), item.get("type") or run.get("type") or "?", run))
+        elif run is None and starting is not None and item.get("run") == starting:
+            found.append((starting, item.get("type") or "?", {}))
     return found
 
 
@@ -102,10 +105,12 @@ def _money(v):
     return "$%.2f" % v
 
 
-def line(session, roots, *, consume=False, alive=None, now=None):
+def line(session, roots, *, consume=False, alive=None, now=None, starting=None):
     """The session's line, or None. A live line first; then each ended or lost record once, each
     its own line. With `consume`, each ended or lost record reported is removed, and an ended
-    record older than a day is removed unreported."""
+    record older than a day is removed unreported. `starting` is the run id of a shard the caller
+    has just started, counted though its run.json is not yet written (the foreground's line at a
+    `shard.start`, ab1 R3)."""
     if not isinstance(session, str) or not SESSION.match(session):
         return None
     now = time.time() if now is None else now
@@ -130,7 +135,7 @@ def line(session, roots, *, consume=False, alive=None, now=None):
             closed.append((path, rec, "lost"))
     out = []
     if live:
-        names = [t for rec in live for _r, t, _j in _running(roots, rec, alive)]
+        names = [t for rec in live for _r, t, _j in _running(roots, rec, alive, starting)]
         n = len(names)
         text = "api lane: %d agent%s running" % (n, "" if n == 1 else "s")
         if n:
