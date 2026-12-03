@@ -11,7 +11,9 @@ The macOS backend (`sandbox-exec`) allows by default, then, by the write rule, d
 anywhere and re-allows writes to `/dev/null`, `/dev/tty` and `/dev/fd` alone; then it denies
 every read and write under `/Users`, `/private/tmp`, `/Volumes` and the home (by real path and by
 data-volume path), then re-allows the `read` folders and the folder of the command's own path for
-reading and the `write` folders for reading and writing, then, by the `.git` rule, denies writes
+reading, the metadata alone of each folder above a `write` folder (so a recursive mkdir that
+stats its way down from `/` reaches it; no read of contents, no listing, no write) and the
+`write` folders for reading and writing, then, by the `.git` rule, denies writes
 to each `write` folder's own `.git` (the path alone where it is a file or a link, the path and
 all under it where it is a folder; read once by `lstat`, never followed), then denies the secret
 roots under the home last, so a later rule keeps a secret root inside a re-allowed folder
@@ -20,7 +22,8 @@ repoint its worktree's link at another repository. `net="loopback"` denies the n
 re-allows loopback alone, so no request can leave the machine.
 
 What the wall does not hide, said once: the system's folders, `/opt` and `/Library`, the
-account's temp and cache folders under `/private/var/folders` (readable, no longer writable), a
+account's temp and cache folders under `/private/var/folders` (readable, no longer writable), the
+metadata (a `stat`) of each folder above a `write` folder, a
 plaintext secret that sits inside a job dir, and a hard link inside a job dir to a file outside
 it (measured: it reads). A `.git` made deeper in a `write` folder is not the wall's to stop.
 
@@ -188,6 +191,18 @@ def _filters(paths, kind="subpath"):
 _DEVICES = ('(literal "/dev/null")', '(literal "/dev/tty")', '(subpath "/dev/fd")')
 
 
+def _parents(writes):
+    """Each folder above a `write` folder, `/` left out: the path a recursive mkdir stats on its
+    way down. The wall lets these be stat'ed and nothing more (aw1's R1)."""
+    out = []
+    for w in writes:
+        p = os.path.dirname(w)
+        while p not in ("/", "") and p not in out:
+            out.append(p)
+            p = os.path.dirname(p)
+    return out
+
+
 def _git_kind(folder):
     """What a `write` folder's own `.git` is, by one `lstat` (a link is never followed): "folder",
     "file" (a file, a link or any other kind), or None where there is none."""
@@ -225,6 +240,8 @@ def _sandbox_exec_wrap(argv, *, read, write, net, home):
              "(deny file-read* file-write* %s)" % _filters(list(_DENIED) + [home_real])]
     if reads:
         rules.append("(allow file-read* %s)" % _filters(reads))
+    if _parents(writes):
+        rules.append("(allow file-read-metadata %s)" % _filters(_parents(writes), "literal"))
     if writes:
         rules.append("(allow file-read* file-write* %s)" % _filters(writes))
     gits = _git_rules(writes)
