@@ -167,7 +167,7 @@ def make(w, check_dirs=None, home=None):
     rc, _out, err = git(w["repo"], "worktree", "add", w["worktree"], "-b", w["branch"], w["from"])
     if rc != 0:
         return "worktree:" + (_first(err) or "git exit %d" % rc)
-    try:   # the wall's rule for a linked .git covers the link alone (agents' n76)
+    try:   # a worktree's .git is a file; a linked one the wall holds by its end (aw1's R2)
         mode = os.lstat(os.path.join(w["worktree"], ".git")).st_mode
     except OSError:
         mode = 0

@@ -15,9 +15,10 @@ reading, the metadata alone of each folder above a `write` folder (so a recursiv
 stats its way down from `/` reaches it; no read of contents, no listing, no write) and the
 `write` folders for reading and writing, then, by the `.git` rule, denies writes
 to each `write` folder's own `.git` (the path alone where it is a file or a link, the path and
-all under it where it is a folder; read once by `lstat`, never followed), then denies the secret
-roots under the home last, so a later rule keeps a secret root inside a re-allowed folder
-denied. So a shard writes its `write` folders and nothing else, for every type, and cannot
+all under it where it is a folder; read once by `lstat`, never followed; where it is a link that
+ends inside a `write` folder, its end by its real path gets the same rule, by what that end is),
+then denies the secret roots under the home last, so a later rule keeps a secret root inside a
+re-allowed folder denied. So a shard writes its `write` folders and nothing else, for every type, and cannot
 repoint its worktree's link at another repository. `net="loopback"` denies the network and
 re-allows loopback alone, so no request can leave the machine.
 
@@ -215,9 +216,25 @@ def _git_kind(folder):
     return "folder" if stat.S_ISDIR(st.st_mode) else "file"
 
 
+def _link_target(git, writes):
+    """Where a `.git` link ends, by its real path, and that path's kind, "folder" or "file"; None
+    where it ends outside every `write` folder, since the write rule already denies it there
+    (aw1's R2). An end that is not there is taken as a folder, the stricter rule."""
+    if not os.path.islink(git):
+        return None
+    target = _canon(git)
+    if not any(_within(target, w) for w in writes):
+        return None
+    try:
+        return target, "folder" if stat.S_ISDIR(os.lstat(target).st_mode) else "file"
+    except OSError:
+        return target, "folder"
+
+
 def _git_rules(writes):
     """The `.git` rule's filters for the `write` folders: a literal for each `.git`, a subpath too
-    where it is a folder; '' where none holds one."""
+    where it is a folder; where it is a link that ends inside a `write` folder, the same rule
+    again on the link's end; '' where none holds one."""
     out = []
     for w in writes:
         kind = _git_kind(w)
@@ -227,6 +244,11 @@ def _git_rules(writes):
         out.append(_filters([git], "literal"))
         if kind == "folder":
             out.append(_filters([git]))
+        end = _link_target(git, writes)
+        if end is not None:
+            out.append(_filters([end[0]], "literal"))
+            if end[1] == "folder":
+                out.append(_filters([end[0]]))
     return " ".join(out)
 
 

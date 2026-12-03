@@ -185,6 +185,39 @@ class GitRefusedTest(WriteCase):
         self.attempt("printf 'gitdir: /made/up\\n' > '%(t)s/x' && /bin/mv -f '%(t)s/x' '%(g)s'")
 
 
+class GitLinkTest(WriteCase):
+    """aw1's R2 (n76), under the real wall: a `write` folder whose `.git` is a link."""
+
+    def linked(self, name, target):
+        w = self.home.mkdir(name)
+        os.symlink(target, os.path.join(w, ".git"))
+        return w
+
+    def test_a_link_inside_holds_its_target_as_a_plain_git_folder(self):
+        inner = self.home.mkdir("linked", "inner", "real-git")
+        config = self.home.write("linked/inner/real-git/config", "made-up\n")
+        w = self.linked("linked", "inner/real-git")
+        for name, script in (("through the link", "printf x >> '%s/.git/config'" % w),
+                             ("to the target", "printf x >> '%s'" % config),
+                             ("a new file in the target", "printf x > '%s/HEAD'" % inner),
+                             ("the target removed", "/bin/rm -rf '%s'" % inner)):
+            with self.subTest(name):
+                run = self.sh(script, write=[self.run_dir, w])
+                self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(read_bytes(config), b"made-up\n")
+        self.assertFalse(os.path.lexists(os.path.join(inner, "HEAD")))
+        a = os.path.join(w, "inner", "a.txt")
+        run = self.sh("printf aw1 > '%s'" % a, write=[self.run_dir, w])
+        self.assertEqual(run.returncode, 0, run.stderr)   # the rest of the folder takes writes
+
+    def test_a_write_through_a_link_to_a_folder_outside_is_denied(self):
+        outside = self.home.mkdir("elsewhere")
+        w = self.linked("linked-out", outside)
+        run = self.sh("printf x > '%s/.git/x'" % w, write=[self.run_dir, w])
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(outside, "x")))
+
+
 class MkdirTest(WriteCase):
     """Acceptance 6, by aw1's R1: `mkdir -p` of three new folders by absolute path walks up to the
     worktree, since each parent of a `write` folder may be stat'ed; the pair of the pin's EPERM."""
@@ -302,6 +335,24 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(self.git_rule(rules), ['(deny file-write* (literal "%s") (literal "%s"))'
                                                 % (g, DATA + g)])
         self.assertNotIn(target, "\n".join(self.git_rule(rules)))
+
+    def test_a_git_link_inside_gets_a_plain_folders_rule_on_its_target(self):
+        """aw1's R2 (n76): the link's own path by `literal`, then its target, read by the rule's
+        words: a folder by `literal` and `subpath`, a file by `literal`."""
+        for kind in ("folder", "file"):
+            with self.subTest(kind):
+                w = self.home.mkdir("linked-" + kind)
+                if kind == "folder":
+                    target = self.home.mkdir("linked-" + kind, "inner", "real-git")
+                else:
+                    target = self.home.write("linked-%s/inner/real-git" % kind, "gitdir: /x\n")
+                os.symlink("inner/real-git", os.path.join(w, ".git"))   # relative, as made
+                g = os.path.join(w, ".git")
+                want = '(literal "%s") (literal "%s") (literal "%s") (literal "%s")' % (
+                    g, DATA + g, target, DATA + target)
+                if kind == "folder":
+                    want += ' (subpath "%s") (subpath "%s")' % (target, DATA + target)
+                self.assertEqual(self.git_rule(self.rules(w)), ["(deny file-write* %s)" % want])
 
     def test_the_signature_is_unchanged(self):
         import inspect
