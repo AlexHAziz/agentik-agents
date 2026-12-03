@@ -42,6 +42,8 @@ KEPT = "Left %s at %s, newer than this plugin's %s; --force places it."
 FORWARD = "claude-fanout"
 # What an old name links to in the tree: the dispatcher, which execs the tool by its real path.
 DISPATCHER = "agentik-agents"
+# What a tree of ours holds beside the dispatcher and a person's folder lacks: this file.
+MARK = "agents_install.py"
 _NAME_CHAR = r"[A-Za-z0-9._-]"
 
 
@@ -85,9 +87,10 @@ def held_old(bin_dir, share, names=OLD, ps="ps"):
 def ours(bin_dir, name, share):
     """Whether the link at <bin_dir>/<name> is install-cli's to refresh (packet ih1-held-links
     R3): its target, as spelled or resolved, lies under the share; it does not resolve, so
-    nothing runs from it; or the file it resolves to has the dispatcher beside it, as a
-    checkout's or a plugin copy's lib/ has, and as our bin folder's launcher has. Any other link
-    is a person's own, never replaced."""
+    nothing runs from it; it resolves to our launcher in bin_dir itself; or the file it resolves
+    to has the dispatcher and this file beside it, as a checkout's or a plugin copy's lib/ has
+    and a person's folder lacks (review 1 of ih1, F1: a person's script beside our launcher in
+    the bin folder is theirs). Any other link is a person's own, never replaced."""
     path = os.path.join(bin_dir, name)
     try:
         spelled = os.path.normpath(os.path.join(bin_dir, os.readlink(path)))
@@ -99,7 +102,10 @@ def ours(bin_dir, name, share):
         return True
     if not os.path.exists(path):
         return True
-    return os.path.isfile(os.path.join(os.path.dirname(real), DISPATCHER))
+    if real == os.path.realpath(os.path.join(bin_dir, DISPATCHER)):
+        return True
+    return all(os.path.isfile(os.path.join(os.path.dirname(real), mark))
+               for mark in (DISPATCHER, MARK))
 
 
 def lane_on(err):

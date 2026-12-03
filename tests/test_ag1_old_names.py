@@ -264,6 +264,26 @@ class OldNames(unittest.TestCase):
             self.assertEqual(helped.returncode, 0, helped.stderr)
             self.assertTrue(helped.stdout.startswith("usage: agentroute"), helped.stdout[:200])
 
+    def test_16_a_persons_link_to_their_own_script_in_the_bin_folder_is_left(self):
+        # review 1 F1: our launcher stands in the bin folder, but a person's script beside it is
+        # theirs; only a link that resolves to the launcher itself, or into a tree of ours that
+        # holds agents_install.py beside the dispatcher, is ours
+        self.write(os.path.join(self.bin, "my-localrig"), "#!/bin/sh\necho mine\n", 0o755)
+        link = os.path.join(self.bin, "localrig")
+        os.symlink("my-localrig", link)
+        self.ps()
+        for i in (0, 1):
+            run = self.install(i)
+            self.assertEqual(os.readlink(link), "my-localrig", i)
+            self.assertEqual(run.stderr, "install-cli: left localrig in ~/P/bin as it is: a link "
+                             "of your own, not ours to refresh\n")
+        # a link to the launcher in the same folder is ours, and moves to the newest tree
+        os.unlink(link)
+        os.symlink("agentik-agents", link)
+        run = self.install(2)
+        self.assertEqual(os.readlink(link), os.path.join(self.tree(run), "agentik-agents"))
+        self.assertEqual(run.stderr, "")
+
     def test_2_an_upgrade_with_no_process_moves_every_old_link(self):
         t0 = self.tree(self.install(0))
         for name in OLD:
