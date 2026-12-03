@@ -260,6 +260,7 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
             # from the run's return to the write of fanout.json a settled run keeps its record
             if threading.current_thread() is threading.main_thread():
                 held["term"] = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            held["exclude"] = fields.get("exclude")
             err(messages.say("done", **fields))
 
     def ensure_probe(path):
@@ -282,7 +283,10 @@ def _foreground(job, roots, lane, parts, stdout, err, as_json):
     if wrec is not None and obj["shards"]:
         obj["shards"][0]["write"] = wrec
     try:
-        runs.write(roots, result.id, "fanout.json", dict(obj, tag=getattr(job, "tag", None), ended=_stamp()))
+        # the done line's note rides in the record too, so a detached run's `wait` says it (ab1 R2)
+        note = {"exclude": held["exclude"]} if held.get("exclude") else {}
+        runs.write(roots, result.id, "fanout.json", dict(obj, tag=getattr(job, "tag", None),
+                                                          ended=_stamp(), **note))
     except runs.RunError:
         pass
     finally:
@@ -565,7 +569,8 @@ def show(verb, res, as_json, timeout, stdout, err):
                 if isinstance(s, dict):
                     stdout.write(messages.shard(_shard(s), s.get("write")) + "\n")
         err(messages.say("done", fanout=fid, ok=row["shards_ok"], failed=row["shards_failed"],
-                         spent_usd=end.get("spent_usd"), budget_usd=end.get("budget_usd")))
+                         spent_usd=end.get("spent_usd"), budget_usd=end.get("budget_usd"),
+                         exclude=end.get("exclude")))
         rc = end.get("rc") if end.get("rc") in (0, 1) else 1
     else:
         stdout.write((json.dumps(row) if as_json else fid) + "\n")

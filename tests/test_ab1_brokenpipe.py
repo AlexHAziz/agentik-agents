@@ -129,5 +129,111 @@ class GoneReader(Lane):
                 self.assertEqual((rc, err), (141, ""))
 
 
+# -- R2, R3: the fan-out's own lines, in process; its run a stand-in ---------------------------
+
+from apilane import cli as CLI  # noqa: E402
+from apilane import fanout as F  # noqa: E402
+from apilane import messages as M  # noqa: E402
+
+NOTES = {"added": ", added .claude/worktrees/ to .git/info/exclude",
+         "failed": ", .claude/worktrees/ not added to .git/info/exclude"}
+
+
+class Parts(CLI.Parts):
+    """The real parse and plan; a wall, a claude, a start time and a run that start nothing."""
+
+    def __init__(self, test, exclude=None):
+        self.test, self.exclude = test, exclude
+
+    def wall_backend(self):
+        return "stand-in"
+
+    def find_claude(self):
+        return "/bin/false"
+
+    def started(self, pid):
+        return "t-made-up"
+
+    def alive(self, pid, started=None):
+        return pid == os.getpid()
+
+    def run(self, job, *, roots, session, emit, **_kw):
+        """As fanout.run does: the live record lists the shard, then `shard.start`, before the
+        shard's run.json is written; then the done event, with the note where one is given."""
+        run_id = job.id + "-01"
+        emit("reserved", fanout=job.id, budget_usd=1.0, day_sum_usd=0.0)   # start.json
+        live = os.path.join(roots.state, "live", session)
+        os.makedirs(live, exist_ok=True)
+        with open(os.path.join(live, job.id + ".json"), "w") as fh:
+            json.dump({"schema": "agentik.api.live/1", "fanout": job.id, "pid": os.getpid(),
+                       "pid_started": "t-made-up", "session": session, "budget_usd": 1.0,
+                       "spent_usd": 0.0, "queued": 0, "running": [{"run": run_id, "type": "explore"}],
+                       "ok": 0, "failed": 0, "beat": U.stamp(time.time()), "ended": None}, fh)
+        emit("shard.start", run=run_id, type="explore", label="a")
+        emit("done", fanout=job.id, ok=1, failed=0, spent_usd=0.1, budget_usd=1.0,
+             **({"exclude": self.exclude} if self.exclude else {}))
+        shard = F.ShardResult("a", "explore", "ok", 0.1, False, None, None, "m")
+        return F.FanoutResult(job.id, 0, 0.1, 1.0, [shard], None)
+
+
+class Fore(unittest.TestCase):
+    def setUp(self):
+        self.home = os.path.realpath(tempfile.mkdtemp(prefix="ab1-"))
+        self.addCleanup(shutil.rmtree, self.home, True)
+        env = mock.patch.dict(os.environ, {"HOME": self.home})
+        env.start()
+        self.addCleanup(env.stop)
+        sid = mock.patch.object(CLI, "session_id", lambda env=None: SESSION)
+        sid.start()
+        self.addCleanup(sid.stop)
+        self.roots = pytypes.SimpleNamespace(
+            home=self.home, config=os.path.join(self.home, ".config/agentik/agents/config.yaml"),
+            state=os.path.join(self.home, ".local/state/agentik-agents/api"),
+            store=os.path.join(self.home, ".config/agentik/agents/secrets/k.sops.yaml"))
+        os.makedirs(os.path.dirname(self.roots.config))
+        with open(self.roots.config, "w") as fh:
+            fh.write("api:\n  enabled: true\n")
+
+    def cli(self, argv, parts, stdin=""):
+        out, errs = io.StringIO(), []
+        rc = CLI.main(argv, roots=self.roots, parts=parts, stdin=io.StringIO(stdin), stdout=out,
+                      stderr=pytypes.SimpleNamespace(write=errs.append, flush=lambda: None))
+        return rc, out.getvalue(), "".join(errs).splitlines()
+
+    def child(self, fid, exclude=None):
+        """`fanout - --yes`, as the detached child runs it: (rc, stderr's lines)."""
+        job = {"id": fid, "budget_usd": 1.0,
+               "shards": [{"label": "a", "type": "explore", "prompt": "p"}]}
+        rc, _out, err = self.cli(["fanout", "-", "--yes"], Parts(self, exclude), json.dumps(job))
+        self.assertEqual(rc, 0, err)
+        return err
+
+
+class WaitNote(Fore):
+    """R2: the detached run's `wait` done line carries the note the foreground's done line does."""
+
+    def test_wait(self):
+        for n, (exclude, note) in enumerate(sorted(NOTES.items()) + [(None, "")]):
+            fid = "ab1-made-up-%d" % n
+            with self.subTest(exclude=exclude):
+                done = [l for l in self.child(fid, exclude) if l.startswith("fan-out %s: 1 ok" % fid)]
+                self.assertEqual(len(done), 1, done)
+                self.assertTrue(done[0].endswith(" spent" + note), done)
+                rc, out, err = self.cli(["fanout", "wait", fid], Parts(self))
+                self.assertEqual((rc, out.splitlines()[:1]), (0, [fid]), err)
+                self.assertEqual(err, done)
+
+
+class StartLine(Fore):
+    """R3: the progress line at a `shard.start`, the shard's run.json not yet written, counts it."""
+
+    def test_start(self):
+        err = self.child("ab1-made-up-s")
+        lines = [l for l in err if l.startswith("api lane:")]
+        self.assertTrue(lines, err)
+        self.assertTrue(lines[0].startswith("api lane: 1 agent running (explore)"), lines)
+        self.assertFalse([l for l in lines if "0 agents running" in l], lines)
+
+
 if __name__ == "__main__":
     unittest.main()
