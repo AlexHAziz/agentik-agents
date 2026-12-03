@@ -12,6 +12,7 @@ read, and nothing here falls back to a plaintext file.
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,14 @@ class KeyStoreError(Exception):
 
 def present(roots):
     return os.path.isfile(roots.store)
+
+
+def missing(roots):
+    """No file at the store, by existence alone; a store that cannot be read is not missing."""
+    try:
+        return not stat.S_ISREG(os.stat(roots.store).st_mode)
+    except OSError as e:
+        return isinstance(e, (FileNotFoundError, NotADirectoryError))
 
 
 def remove(roots):

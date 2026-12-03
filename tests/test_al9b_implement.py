@@ -425,6 +425,7 @@ class JobRefusedTest(World):
 class HookTest(World):
     def line(self, text):
         put(self.roots.config, text)
+        put(self.roots.store)       # lk1 A1: no key stored, no line
         out = io.StringIO()
         H.main("SessionStart", "{}", roots=self.roots, backend=lambda: "stand-in", out=out)
         return json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
