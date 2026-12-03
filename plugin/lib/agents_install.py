@@ -224,5 +224,20 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, lane=None):
     return 1 if left else 0
 
 
+def closed_pipe(run):
+    """`run()`'s code, or 141, the shell's code for a closed pipe, where stdout's reader has left
+    (packet ux12-agents-verbs R3): stdout then points at the null device, so the exit's flush
+    says nothing. No traceback; SIGPIPE keeps Python's ignore, so a socket's closed peer stays
+    an exception."""
+    try:
+        try:
+            return run()
+        finally:
+            sys.stdout.flush()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 141
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(closed_pipe(main))

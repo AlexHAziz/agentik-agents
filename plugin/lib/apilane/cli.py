@@ -858,6 +858,26 @@ def doctor_block(roots, lane, parts):
          if old_forward() else []))
 
 
+def _closed_pipe(run):
+    """`run()`'s code, or 141, the shell's code for a closed pipe, where stdout's reader has left
+    (packet ux12-agents-verbs R3): stdout then points at the null device, so the exit's flush
+    says nothing. No traceback; SIGPIPE keeps Python's ignore, so a socket's closed peer stays
+    an exception."""
+    try:
+        try:
+            return run()
+        finally:
+            sys.stdout.flush()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 141
+
+
+def entry(argv):
+    """The dispatcher's way in: `main` under the closed-pipe catch."""
+    return _closed_pipe(lambda: main(argv))
+
+
 if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(entry(sys.argv[1:]))

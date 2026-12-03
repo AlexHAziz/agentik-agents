@@ -880,8 +880,9 @@ def draw(args, scanner: CostScan, clear: bool) -> int:
 
 
 def main(argv=None) -> int:
-    args = parse(sys.argv[1:] if argv is None else argv)
+    # a closed stdout ends the read as it ends `cat`, its help included (ux12-agents-verbs R3)
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    args = parse(sys.argv[1:] if argv is None else argv)
     scanner = CostScan()
     if not args.watch:
         return draw(args, scanner, False)
