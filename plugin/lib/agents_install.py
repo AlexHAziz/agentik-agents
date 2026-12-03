@@ -12,7 +12,8 @@ to the tool's file in a tree, stays where it points while a running process name
 in the bin dir and that tree still stands: the prune counts that process's tree live through the
 link alone. They stay until
 2026-12-31. A person's own file under one of the names
-is left byte for byte and named in one stderr line, exit 0. While the API lane is on, a fifth,
+is left byte for byte and named in one stderr line, exit 0; so is a person's own link, one that
+is not ours as ours() rules it (packet ih1-held-links R3). While the API lane is on, a fifth,
 claude-fanout, links to the dispatcher in the frozen tree on any machine, which execs the lane's
 forward beside it by its real path, and is held in its old form as the four are (packet al6,
 design/21 item 12; packet ih1-held-links R2), and a
@@ -81,6 +82,26 @@ def held_old(bin_dir, share, names=OLD, ps="ps"):
     return found
 
 
+def ours(bin_dir, name, share):
+    """Whether the link at <bin_dir>/<name> is install-cli's to refresh (packet ih1-held-links
+    R3): its target, as spelled or resolved, lies under the share; it does not resolve, so
+    nothing runs from it; or the file it resolves to has the dispatcher beside it, as a
+    checkout's or a plugin copy's lib/ has, and as our bin folder's launcher has. Any other link
+    is a person's own, never replaced."""
+    path = os.path.join(bin_dir, name)
+    try:
+        spelled = os.path.normpath(os.path.join(bin_dir, os.readlink(path)))
+    except OSError:
+        return False
+    real = os.path.realpath(path)
+    roots = {os.path.normpath(share).rstrip("/") + "/", os.path.realpath(share).rstrip("/") + "/"}
+    if any(p.startswith(root) for p in (spelled, real) for root in roots):
+        return True
+    if not os.path.exists(path):
+        return True
+    return os.path.isfile(os.path.join(os.path.dirname(real), DISPATCHER))
+
+
 def lane_on(err):
     """Whether the API lane is on: a wall proved here and the lane's file says on. No wall is off,
     saying nothing (review 1, R1-F2), so an old claude-fanout link stays where it points. A
@@ -105,9 +126,10 @@ def lane_on(err):
 def link_old(bin_dir, tree, err, names=OLD, held=()):
     """Each name in bin_dir to the dispatcher in the tree, unless in `held`: an old name only where
     its link stands already; claude-fanout wherever no file holds it.
-    (linked, left, passed): the names linked, those it could not link, and the old names a
-    person's own file holds, left as they are."""
-    linked, left, passed = [], [], []
+    (linked, left, passed, mine): the names linked, those it could not link, the old names a
+    person's own file holds and those a person's own link holds, each left as it is."""
+    linked, left, passed, mine = [], [], [], []
+    share = os.path.dirname(os.path.normpath(tree))
     # The freeze writes 0644 but for the runner and the door, and the dispatcher runs each tool
     # from the tree whether its old name links or not (a1 F1): every chmod before any link. An old
     # name runs the dispatcher itself, so it is made executable too.
@@ -126,6 +148,9 @@ def link_old(bin_dir, tree, err, names=OLD, held=()):
         if name in OLD and not agentik_install._old_link(bin_dir, name):
             if os.path.lexists(path):
                 passed.append(name)
+            continue
+        if name in OLD and not ours(bin_dir, name, share):
+            mine.append(name)
             continue
         if os.path.lexists(path) and not os.path.islink(path):
             print("install-cli: %s is not a link, left as it is; %s is not linked" % (path, name),
@@ -147,7 +172,7 @@ def link_old(bin_dir, tree, err, names=OLD, held=()):
             left.append(name)
             continue
         linked.append(name)
-    return linked, left, passed
+    return linked, left, passed, mine
 
 
 def main(argv=None, out=sys.stdout, err=sys.stderr, lane=None):
@@ -176,7 +201,7 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, lane=None):
     bin_dir = os.path.dirname(done["launcher"])
     names = OLD + (FORWARD,) if (lane_on(err) if lane is None else lane) else OLD
     held = held_old(bin_dir, os.path.dirname(done["tree"]), names)
-    linked, left, passed = link_old(bin_dir, done["tree"], err, names, held)
+    linked, left, passed, mine = link_old(bin_dir, done["tree"], err, names, held)
     if held:
         print("kept %s in %s -> its tree: a running process started by that name runs from it; "
               "an install after it ends moves it" % (", ".join(n for n in names if n in held), bin_dir),
@@ -184,6 +209,9 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, lane=None):
     if passed:
         print("install-cli: left %s in %s as it is: not a link, so no old name's to refresh"
               % (", ".join(passed), agentik_install.shown(bin_dir)), file=err)
+    if mine:
+        print("install-cli: left %s in %s as it is: a link of your own, not ours to refresh"
+              % (", ".join(mine), agentik_install.shown(bin_dir)), file=err)
     if linked:
         print("linked %s in %s -> the tree (the old names, until %s)"
               % (", ".join(linked), bin_dir, UNTIL), file=out)

@@ -217,6 +217,53 @@ class OldNames(unittest.TestCase):
         self.assertEqual(os.readlink(fwd), os.path.join(self.tree(run), "agentik-agents"))
         self.assertFalse(os.path.exists(t0))
 
+    # ---- packet ih1-held-links R3: the leads of ag1's review 1 ----------------------------
+
+    def test_14_a_persons_own_link_at_an_old_name_is_left(self):
+        # a link to a file of the person's, outside our share and with no dispatcher beside it,
+        # is never replaced: one stderr line, exit 0, on every run; ours beside it still moves
+        mine = os.path.join(self.home, "mine")
+        os.makedirs(mine)
+        self.write(os.path.join(mine, "localrig"), "#!/bin/sh\necho mine\n", 0o755)
+        link = os.path.join(self.bin, "localrig")
+        os.symlink(os.path.join(mine, "localrig"), link)
+        self.ps()
+        t0 = self.tree(self.install(0))
+        self.old_link(t0, "agentroute")
+        for i in (1, 2):
+            run = self.install(i)
+            self.assertEqual(os.readlink(link), os.path.join(mine, "localrig"), i)
+            self.assertEqual(run.stderr, "install-cli: left localrig in ~/P/bin as it is: a link "
+                             "of your own, not ours to refresh\n")
+            self.assertEqual(os.readlink(os.path.join(self.bin, "agentroute")),
+                             os.path.join(self.tree(run), "agentik-agents"))
+        # a link into a checkout's lib/, where the dispatcher stands beside the tool, is ours
+        os.unlink(link)
+        os.symlink(os.path.join(self.plugins[0], "lib", "localrig"), link)
+        run = self.install(3)
+        self.assertEqual(os.readlink(link), os.path.join(self.tree(run), "agentik-agents"))
+        self.assertEqual(run.stderr, "")
+
+    def test_15_an_old_name_runs_where_readlink_has_no_f(self):
+        # a readlink with no -f, as macOS's before 12.3: the dispatcher follows the links itself
+        self.ps()
+        t0 = self.tree(self.install(0))
+        self.old_link(t0, "agentroute")
+        self.install(1)
+        stub = os.path.join(self.home, "rl")
+        os.makedirs(stub)
+        self.write(os.path.join(stub, "readlink"), '#!/bin/sh\ncase "$1" in -f) echo "readlink: '
+                   'illegal option -- f" >&2; exit 1 ;; esac\nexec /usr/bin/readlink "$@"\n', 0o755)
+        mybin = os.path.join(self.home, "mybin")
+        os.makedirs(mybin)
+        os.symlink(os.path.join("..", "P", "bin", "agentroute"), os.path.join(mybin, "agentroute"))
+        for start in (os.path.join(self.bin, "agentroute"), os.path.join(mybin, "agentroute")):
+            helped = subprocess.run([start, "--help"], env={"HOME": self.home,
+                                                            "PATH": stub + ":/usr/bin:/bin"},
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(helped.returncode, 0, helped.stderr)
+            self.assertTrue(helped.stdout.startswith("usage: agentroute"), helped.stdout[:200])
+
     def test_2_an_upgrade_with_no_process_moves_every_old_link(self):
         t0 = self.tree(self.install(0))
         for name in OLD:

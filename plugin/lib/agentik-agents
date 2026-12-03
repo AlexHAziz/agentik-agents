@@ -15,7 +15,19 @@
 # fanout is the API lane's (apilane/) where a wall is proved; where none is, or apilane/ is absent,
 # it runs nothing and exits 2 with one line.
 
-self=$(readlink -f -- "$0" 2>/dev/null) || self=$0
+# Where readlink has no -f (macOS before 12.3), the links are followed one at a time, at most 40
+# (packet ih1-held-links R3); `cd -P` below resolves the folders.
+self=$(readlink -f -- "$0" 2>/dev/null) || {
+	self=$0 n=0
+	while [ -L "$self" ] && [ "$n" -lt 40 ]; do
+		to=$(readlink -- "$self") || break
+		case $to in
+		/*) self=$to ;;
+		*) self=$(dirname -- "$self")/$to ;;
+		esac
+		n=$((n + 1))
+	done
+}
 here=$(CDPATH= cd -P -- "$(dirname -- "$self")" >/dev/null && pwd -P) || exit 2
 
 # Run by an old name or claude-fanout, a link install-cli wrote to this file in a frozen tree,
