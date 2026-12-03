@@ -150,6 +150,164 @@ class OldNames(unittest.TestCase):
         self.assertEqual(helped.returncode, 0, helped.stderr)
         self.assertTrue(helped.stdout.startswith("usage: agentroute"), helped.stdout[:200])
 
+    def test_12_a_persons_link_to_an_old_name_holds_its_tree(self):
+        # packet ih1-held-links R1 (review 1 of ag1, F2): a process started through a person's
+        # own link to our old link names that link's folder; its program path, followed to its
+        # end, lies in t0, so the old link is held and the third install keeps t0
+        t0 = self.tree(self.install(0))
+        link = os.path.join(self.bin, "agentroute")
+        self.old_link(t0, "agentroute")
+        mybin = os.path.join(self.home, "mybin")
+        os.makedirs(mybin)
+        os.symlink(link, os.path.join(mybin, "x"))
+        self.ps("  4242 /usr/bin/python3 %s serve" % os.path.join(mybin, "x"))
+        lines = []
+        for i in (1, 2, 3):
+            run = self.install(i)
+            lines.append(self.pruned(run))
+            self.assertTrue(os.path.isdir(t0), (i, lines))
+            self.assertEqual(os.readlink(link), os.path.join(t0, "agentroute"), i)
+            self.assertIn("kept agentroute in %s -> its tree" % self.bin, run.stdout)
+        self.assertEqual(lines[-1], "prune-trees: removed 0, kept 4 (1 live, the newest 3)")
+        self.ps()
+        run = self.install(3)
+        self.assertEqual(os.readlink(link), os.path.join(self.tree(run), "agentik-agents"))
+        self.assertFalse(os.path.exists(t0))
+
+    def install_on(self, i):
+        """install-cli of copy `i` with the API lane on, which links claude-fanout on any machine."""
+        plugin = self.plugins[i]
+        code = ("import sys; sys.path.insert(0, %r); import agents_install; "
+                "sys.exit(agents_install.main(['--prefix', %r], lane=True))"
+                % (os.path.join(plugin, "lib"), self.prefix))
+        env = dict(self.env(plugin), XDG_CACHE_HOME=os.path.join(self.home, "cache"))
+        run = subprocess.run(["/usr/bin/python3", "-c", code], env=env, capture_output=True,
+                             text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return run
+
+    def test_13_the_forward_links_to_the_dispatcher(self):
+        # packet ih1-held-links R2 (n64): claude-fanout links to the dispatcher in the newest tree,
+        # as the four old names do, and runs as `fanout --yes` there; an old-form link is held
+        # while a process runs through it and moves once none does
+        fwd = os.path.join(self.bin, "claude-fanout")
+        self.ps()
+        t0 = self.tree(self.install_on(0))
+        self.assertEqual(os.readlink(fwd), os.path.join(t0, "agentik-agents"))
+        env = {"HOME": self.home, "PATH": "/usr/bin:/bin",
+               "XDG_CACHE_HOME": os.path.join(self.home, "cache")}
+        got = subprocess.run([fwd, "--help"], capture_output=True, text=True, env=env,
+                             stdin=subprocess.DEVNULL, timeout=60)
+        want = subprocess.run(["/bin/sh", os.path.join(t0, "agentik-agents"), "fanout", "--yes",
+                               "--help"], capture_output=True, text=True, env=env,
+                              stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual((got.returncode, got.stdout, got.stderr),
+                         (want.returncode, want.stdout, want.stderr))
+        self.assertTrue(got.stdout or got.stderr)
+        os.unlink(fwd)
+        os.symlink(os.path.join(t0, "claude-fanout"), fwd)
+        self.ps("  4242 /bin/sh %s --budget-usd 2" % fwd)
+        for i in (1, 2, 3):
+            run = self.install_on(i)
+            self.assertTrue(os.path.isdir(t0), i)
+            self.assertEqual(os.readlink(fwd), os.path.join(t0, "claude-fanout"), i)
+            self.assertIn("kept claude-fanout in %s -> its tree" % self.bin, run.stdout)
+        self.ps()
+        run = self.install_on(3)
+        self.assertEqual(os.readlink(fwd), os.path.join(self.tree(run), "agentik-agents"))
+        self.assertFalse(os.path.exists(t0))
+
+    # ---- packet ih1-held-links R3: the leads of ag1's review 1 ----------------------------
+
+    def test_14_a_persons_own_link_at_an_old_name_is_left(self):
+        # a link to a file of the person's, outside our share and with no dispatcher beside it,
+        # is never replaced: one stderr line, exit 0, on every run; ours beside it still moves
+        mine = os.path.join(self.home, "mine")
+        os.makedirs(mine)
+        self.write(os.path.join(mine, "localrig"), "#!/bin/sh\necho mine\n", 0o755)
+        link = os.path.join(self.bin, "localrig")
+        os.symlink(os.path.join(mine, "localrig"), link)
+        self.ps()
+        t0 = self.tree(self.install(0))
+        self.old_link(t0, "agentroute")
+        for i in (1, 2):
+            run = self.install(i)
+            self.assertEqual(os.readlink(link), os.path.join(mine, "localrig"), i)
+            self.assertEqual(run.stderr, "install-cli: left localrig in ~/P/bin as it is: a link "
+                             "of your own, not ours to refresh\n")
+            self.assertEqual(os.readlink(os.path.join(self.bin, "agentroute")),
+                             os.path.join(self.tree(run), "agentik-agents"))
+        # a link into a checkout's lib/, where the dispatcher stands beside the tool, is ours
+        os.unlink(link)
+        os.symlink(os.path.join(self.plugins[0], "lib", "localrig"), link)
+        run = self.install(3)
+        self.assertEqual(os.readlink(link), os.path.join(self.tree(run), "agentik-agents"))
+        self.assertEqual(run.stderr, "")
+
+    def test_15_an_old_name_runs_where_readlink_has_no_f(self):
+        # a readlink with no -f, as macOS's before 12.3: the dispatcher follows the links itself
+        self.ps()
+        t0 = self.tree(self.install(0))
+        self.old_link(t0, "agentroute")
+        self.install(1)
+        stub = os.path.join(self.home, "rl")
+        os.makedirs(stub)
+        self.write(os.path.join(stub, "readlink"), '#!/bin/sh\ncase "$1" in -f) echo "readlink: '
+                   'illegal option -- f" >&2; exit 1 ;; esac\nexec /usr/bin/readlink "$@"\n', 0o755)
+        mybin = os.path.join(self.home, "mybin")
+        os.makedirs(mybin)
+        os.symlink(os.path.join("..", "P", "bin", "agentroute"), os.path.join(mybin, "agentroute"))
+        for start in (os.path.join(self.bin, "agentroute"), os.path.join(mybin, "agentroute")):
+            helped = subprocess.run([start, "--help"], env={"HOME": self.home,
+                                                            "PATH": stub + ":/usr/bin:/bin"},
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(helped.returncode, 0, helped.stderr)
+            self.assertTrue(helped.stdout.startswith("usage: agentroute"), helped.stdout[:200])
+
+    def test_16_a_persons_link_to_their_own_script_in_the_bin_folder_is_left(self):
+        # review 1 F1: our launcher stands in the bin folder, but a person's script beside it is
+        # theirs; only a link that resolves to the launcher itself, or into a tree of ours that
+        # holds agents_install.py beside the dispatcher, is ours
+        self.write(os.path.join(self.bin, "my-localrig"), "#!/bin/sh\necho mine\n", 0o755)
+        link = os.path.join(self.bin, "localrig")
+        os.symlink("my-localrig", link)
+        self.ps()
+        for i in (0, 1):
+            run = self.install(i)
+            self.assertEqual(os.readlink(link), "my-localrig", i)
+            self.assertEqual(run.stderr, "install-cli: left localrig in ~/P/bin as it is: a link "
+                             "of your own, not ours to refresh\n")
+        # a link to the launcher in the same folder is ours, and moves to the newest tree
+        os.unlink(link)
+        os.symlink("agentik-agents", link)
+        run = self.install(2)
+        self.assertEqual(os.readlink(link), os.path.join(self.tree(run), "agentik-agents"))
+        self.assertEqual(run.stderr, "")
+
+    def test_17_a_persons_renamed_link_runs_the_name_it_links_to(self):
+        # review 1 F2: through a person's link of another name to claude-fanout, or to an old
+        # name, the dispatcher runs the name in the chain, as it ran before claude-fanout linked
+        # to the dispatcher, never its own verbs
+        self.ps()
+        self.install_on(0)
+        mybin = os.path.join(self.home, "mybin")
+        os.makedirs(mybin)
+        env = {"HOME": self.home, "PATH": "/usr/bin:/bin",
+               "XDG_CACHE_HOME": os.path.join(self.home, "cache")}
+        for mine, ours in (("fan", "claude-fanout"), ("x", "agentroute")):
+            if not os.path.lexists(os.path.join(self.bin, ours)):
+                os.symlink("agentik-agents", os.path.join(self.bin, ours))
+                self.install_on(1)
+            os.symlink(os.path.join("..", "P", "bin", ours), os.path.join(mybin, "y-" + mine))
+            os.symlink("y-" + mine, os.path.join(mybin, mine))
+            got = subprocess.run([os.path.join(mybin, mine), "--help"], capture_output=True,
+                                 text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
+            want = subprocess.run([os.path.join(self.bin, ours), "--help"], capture_output=True,
+                                  text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
+            self.assertEqual((got.returncode, got.stdout, got.stderr),
+                             (want.returncode, want.stdout, want.stderr), mine)
+            self.assertNotIn("usage: agentik agents", got.stdout, mine)
+
     def test_2_an_upgrade_with_no_process_moves_every_old_link(self):
         t0 = self.tree(self.install(0))
         for name in OLD:
