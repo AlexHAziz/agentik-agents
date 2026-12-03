@@ -11,16 +11,22 @@ The macOS backend (`sandbox-exec`) allows by default, then, by the write rule, d
 anywhere and re-allows writes to `/dev/null`, `/dev/tty` and `/dev/fd` alone; then it denies
 every read and write under `/Users`, `/private/tmp`, `/Volumes` and the home (by real path and by
 data-volume path), then re-allows the `read` folders and the folder of the command's own path for
-reading and the `write` folders for reading and writing, then, by the `.git` rule, denies writes
+reading, the metadata alone of each folder above a `write` folder (so a recursive mkdir that
+stats its way down from `/` reaches it; no read of contents, no listing, no write) and the
+`write` folders for reading and writing, then, by the `.git` rule, denies writes
 to each `write` folder's own `.git` (the path alone where it is a file or a link, the path and
-all under it where it is a folder; read once by `lstat`, never followed), then denies the secret
-roots under the home last, so a later rule keeps a secret root inside a re-allowed folder
-denied. So a shard writes its `write` folders and nothing else, for every type, and cannot
+all under it where it is a folder; read once by `lstat`, never followed; where it is a link that
+ends inside a `write` folder, its end by its real path gets the same rule, by what that end is,
+and each step of its reading inside a `write` folder, each folder on the way and each link of a
+chain, gets the path alone, so no step is moved, removed, replaced or repointed),
+then denies the secret roots under the home last, so a later rule keeps a secret root inside a
+re-allowed folder denied. So a shard writes its `write` folders and nothing else, for every type, and cannot
 repoint its worktree's link at another repository. `net="loopback"` denies the network and
 re-allows loopback alone, so no request can leave the machine.
 
 What the wall does not hide, said once: the system's folders, `/opt` and `/Library`, the
-account's temp and cache folders under `/private/var/folders` (readable, no longer writable), a
+account's temp and cache folders under `/private/var/folders` (readable, no longer writable), the
+metadata (a `stat`) of each folder above a `write` folder, a
 plaintext secret that sits inside a job dir, and a hard link inside a job dir to a file outside
 it (measured: it reads). A `.git` made deeper in a `write` folder is not the wall's to stop.
 
@@ -147,7 +153,11 @@ def _sandbox_exec_ready():
 
 def _canon(path):
     """The real path, with a data-volume prefix taken off where it names the same file."""
-    real = os.path.realpath(path)
+    return _bare(os.path.realpath(path))
+
+
+def _bare(real):
+    """`real` with a data-volume prefix taken off where it names the same file."""
     if real.startswith(_DATA_VOLUME + "/"):
         bare = real[len(_DATA_VOLUME):]
         try:
@@ -188,6 +198,18 @@ def _filters(paths, kind="subpath"):
 _DEVICES = ('(literal "/dev/null")', '(literal "/dev/tty")', '(subpath "/dev/fd")')
 
 
+def _parents(writes):
+    """Each folder above a `write` folder, `/` left out: the path a recursive mkdir stats on its
+    way down. The wall lets these be stat'ed and nothing more (aw1's R1)."""
+    out = []
+    for w in writes:
+        p = os.path.dirname(w)
+        while p not in ("/", "") and p not in out:
+            out.append(p)
+            p = os.path.dirname(p)
+    return out
+
+
 def _git_kind(folder):
     """What a `write` folder's own `.git` is, by one `lstat` (a link is never followed): "folder",
     "file" (a file, a link or any other kind), or None where there is none."""
@@ -200,9 +222,61 @@ def _git_kind(folder):
     return "folder" if stat.S_ISDIR(st.st_mode) else "file"
 
 
+# The links one `.git` is read through before the wall gives up on its end, the kernel's own bound.
+_HOPS = 32
+
+
+def _link_steps(w, writes):
+    """A `write` folder's `.git` link read hop by hop, as the kernel reads it, never by one
+    `realpath`: (steps, end), or None where `.git` is no link. `steps` is each path the reading
+    passes through between the link and its end that lies inside a `write` folder, in order, the
+    folder `w` left out: each folder on the way and each link of a chain (aw1's review 1, F1).
+    `end` is the end's real path and its kind, "folder" or "file", or None where it lies outside
+    every `write` folder, since the write rule already denies it there, or where the chain does
+    not end (aw1's R2). An end that is not there is taken as a folder, the stricter rule."""
+    git = os.path.join(w, ".git")
+    if not os.path.islink(git):
+        return None
+    steps, at, todo, hops = [], w, [".git"], 0
+    while todo:
+        name = todo.pop(0)
+        if name in ("", "."):
+            continue
+        if name == "..":
+            at = os.path.dirname(at)
+            continue
+        step = os.path.join(at, name)
+        bare = _bare(step)
+        if bare not in (git, w) and bare not in steps and any(_within(bare, x) for x in writes):
+            steps.append(bare)
+        if not os.path.islink(step):
+            at = step
+            continue
+        hops += 1
+        try:
+            target = os.readlink(step)
+        except OSError:
+            return steps, None
+        if hops > _HOPS:
+            return steps, None
+        if target.startswith("/"):
+            at = "/"
+        todo = target.split("/") + todo
+    end = _bare(at)
+    steps = [s for s in steps if s != end]
+    if not any(_within(end, x) for x in writes):
+        return steps, None
+    try:
+        return steps, (end, "folder" if stat.S_ISDIR(os.lstat(end).st_mode) else "file")
+    except OSError:
+        return steps, (end, "folder")
+
+
 def _git_rules(writes):
     """The `.git` rule's filters for the `write` folders: a literal for each `.git`, a subpath too
-    where it is a folder; '' where none holds one."""
+    where it is a folder; where it is a link, a literal for each step of its reading inside a
+    `write` folder, then, where it ends inside one, the same rule again on its end; '' where none
+    holds one."""
     out = []
     for w in writes:
         kind = _git_kind(w)
@@ -212,6 +286,16 @@ def _git_rules(writes):
         out.append(_filters([git], "literal"))
         if kind == "folder":
             out.append(_filters([git]))
+        walk = _link_steps(w, writes)
+        if walk is None:
+            continue
+        steps, end = walk
+        if steps:
+            out.append(_filters(steps, "literal"))
+        if end is not None:
+            out.append(_filters([end[0]], "literal"))
+            if end[1] == "folder":
+                out.append(_filters([end[0]]))
     return " ".join(out)
 
 
@@ -225,6 +309,8 @@ def _sandbox_exec_wrap(argv, *, read, write, net, home):
              "(deny file-read* file-write* %s)" % _filters(list(_DENIED) + [home_real])]
     if reads:
         rules.append("(allow file-read* %s)" % _filters(reads))
+    if _parents(writes):
+        rules.append("(allow file-read-metadata %s)" % _filters(_parents(writes), "literal"))
     if writes:
         rules.append("(allow file-read* file-write* %s)" % _filters(writes))
     gits = _git_rules(writes)

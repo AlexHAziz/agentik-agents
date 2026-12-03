@@ -185,21 +185,131 @@ class GitRefusedTest(WriteCase):
         self.attempt("printf 'gitdir: /made/up\\n' > '%(t)s/x' && /bin/mv -f '%(t)s/x' '%(g)s'")
 
 
+class GitLinkTest(WriteCase):
+    """aw1's R2 (n76), under the real wall: a `write` folder whose `.git` is a link."""
+
+    def linked(self, name, target):
+        w = self.home.mkdir(name)
+        os.symlink(target, os.path.join(w, ".git"))
+        return w
+
+    def test_a_link_inside_holds_its_target_as_a_plain_git_folder(self):
+        inner = self.home.mkdir("linked", "inner", "real-git")
+        config = self.home.write("linked/inner/real-git/config", "made-up\n")
+        w = self.linked("linked", "inner/real-git")
+        for name, script in (("through the link", "printf x >> '%s/.git/config'" % w),
+                             ("to the target", "printf x >> '%s'" % config),
+                             ("a new file in the target", "printf x > '%s/HEAD'" % inner),
+                             ("the target removed", "/bin/rm -rf '%s'" % inner)):
+            with self.subTest(name):
+                run = self.sh(script, write=[self.run_dir, w])
+                self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(read_bytes(config), b"made-up\n")
+        self.assertFalse(os.path.lexists(os.path.join(inner, "HEAD")))
+        a = os.path.join(w, "inner", "a.txt")
+        run = self.sh("printf aw1 > '%s'" % a, write=[self.run_dir, w])
+        self.assertEqual(run.returncode, 0, run.stderr)   # the rest of the folder takes writes
+
+    def held(self, w, scripts, end, links=()):
+        """Each script denied, and afterwards `.git` still ends at `end` and each link of `links`
+        still reads its old target (review 1's F1: no step to the end moves)."""
+        olds = [(p, os.readlink(p)) for p in links]
+        for name, script in scripts:
+            with self.subTest(name):
+                run = self.sh(script, write=[self.run_dir, w])
+                self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertEqual(os.path.realpath(os.path.join(w, ".git")), end)
+                for p, old in olds:
+                    self.assertEqual(os.readlink(p), old)
+
+    def test_no_folder_on_the_way_to_the_end_moves_or_is_replaced(self):
+        """Review 1's F1 repros: the folder holding the end moved aside and written, or a link to
+        another repository put in its place; a deeper folder on the way moved too."""
+        w = self.home.mkdir("moved")
+        self.home.mkdir("moved", "inner", "real-git")
+        config = self.home.write("moved/inner/real-git/config", "made-up\n")
+        self.home.mkdir("other-repo", "real-git")
+        os.symlink("inner/real-git", os.path.join(w, ".git"))
+        inner, aside = os.path.join(w, "inner"), self.gone(os.path.join(w, "aside"))
+        end = os.path.join(inner, "real-git")
+        self.held(w, (
+            ("moved, written, moved back", "/bin/mv '%s' '%s' && printf PWNED >> "
+             "'%s/real-git/config' && /bin/mv '%s' '%s'" % (inner, aside, aside, aside, inner)),
+            ("moved, a link in its place", "/bin/mv '%s' '%s' && /bin/ln -s '%s' '%s'"
+             % (inner, aside, self.home.path("other-repo"), inner)),
+            ("the end itself moved", "/bin/mv '%s' '%s'" % (end, aside))), end)
+        self.assertEqual(read_bytes(config), b"made-up\n")
+        self.assertTrue(os.path.isdir(inner) and not os.path.islink(inner))
+        deep = self.home.mkdir("moved-deep")
+        self.home.mkdir("moved-deep", "a", "b", "real-git")
+        os.symlink("a/b/real-git", os.path.join(deep, ".git"))
+        b, b2 = os.path.join(deep, "a", "b"), self.gone(os.path.join(deep, "a", "b2"))
+        self.gone(os.path.join(deep, "a2"))
+        self.held(deep, (("a deeper folder moved", "/bin/mv '%s' '%s'" % (b, b2)),
+                         ("the top folder moved", "/bin/mv '%s/a' '%s/a2'" % (deep, deep))),
+                  os.path.join(b, "real-git"))
+        run = self.sh("printf aw1 > '%s/top.txt' && /bin/mkdir -p '%s/inner/n1/n2' && "
+                      "/bin/mkdir '%s/sib' && /bin/mv '%s/sib' '%s/sib2' && printf x > "
+                      "'%s/inner/n1/n2/x'" % (w, w, w, w, w, w), write=[self.run_dir, w])
+        self.assertEqual(run.returncode, 0, run.stderr)   # the rest of the folder takes writes
+
+    def test_no_link_of_a_chain_is_repointed(self):
+        """Review 1's chain: `.git` -> `a` -> `b`, the end inside; and `.git` -> `hop` -> a
+        folder outside. Neither hop is repointed, removed or moved."""
+        w = self.home.mkdir("chain")
+        self.home.write("chain/b/config", "made-up\n")
+        a = os.path.join(w, "a")
+        os.symlink("b", a)
+        os.symlink("a", os.path.join(w, ".git"))
+        self.gone(a + "2")
+        self.held(w, (("repointed", "/bin/ln -sfn /made/up/repo/.git '%s'" % a),
+                      ("removed", "/bin/rm -f '%s'" % a),
+                      ("moved", "/bin/mv '%s' '%s2'" % (a, a))),
+                  os.path.join(w, "b"), links=[a])
+        out, repo = self.home.mkdir("chain-out"), self.home.mkdir("elsewhere-repo")
+        hop = os.path.join(out, "hop")
+        os.symlink(repo, hop)
+        os.symlink("hop", os.path.join(out, ".git"))
+        self.held(out, (("out: repointed", "/bin/ln -sfn '%s' '%s'"
+                         % (self.home.mkdir("other"), hop)),
+                        ("out: removed", "/bin/rm -f '%s'" % hop)), repo, links=[hop])
+        run = self.sh("printf aw1 > '%s/x.txt' && printf aw1 > '%s/y.txt'" % (w, out),
+                      write=[self.run_dir, w, out])
+        self.assertEqual(run.returncode, 0, run.stderr)   # the rest of each folder takes writes
+
+    def test_a_write_through_a_link_to_a_folder_outside_is_denied(self):
+        outside = self.home.mkdir("elsewhere")
+        w = self.linked("linked-out", outside)
+        run = self.sh("printf x > '%s/.git/x'" % w, write=[self.run_dir, w])
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(outside, "x")))
+
+
 class MkdirTest(WriteCase):
-    """Acceptance 6: `mkdir -p` of three new folders by absolute path, recorded."""
+    """Acceptance 6, by aw1's R1: `mkdir -p` of three new folders by absolute path walks up to the
+    worktree, since each parent of a `write` folder may be stat'ed; the pair of the pin's EPERM."""
 
     def test_mkdir_p_three_new_folders(self):
         deep = os.path.join(self.tree, "n1", "n2", "n3")
         run = self.sh("/bin/mkdir -p '%s'" % deep)
-        print("\nmkdir -p under the write rule: exit %d, %s%s" % (
-            run.returncode, "made" if os.path.isdir(deep) else "not made",
-            (": " + run.stderr.strip()) if run.stderr.strip() else ""))
-        # measured at the head: BSD mkdir -p walks from `/` and stops with EPERM at the first
-        # folder the wall denies (here the temp home), not EEXIST; Python's makedirs, which
-        # walks up from the leaf, makes the same three (WriterPassTest's deep file)
-        self.assertNotEqual(run.returncode, 0)
-        self.assertIn("Operation not permitted", run.stderr)
-        self.assertFalse(os.path.exists(os.path.join(self.tree, "n1")))
+        # at the pin BSD mkdir -p, walking from `/`, stopped with EPERM at the first folder the
+        # wall denies (here the temp home); the parents' metadata now lets it stat its way down
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(os.path.isdir(deep))
+
+    def test_a_parent_takes_no_write_no_listing_and_no_read(self):
+        canary = self.home.write("private/canary.txt", "aw1-canary-text\n")
+        for name, script, seen in (
+                ("write", "printf aw1-out > '%s'" % self.home.path("aw1-out.txt"), None),
+                ("ls", "/bin/ls '%s'" % self.home.root, "tools"),
+                ("ls parent", "/bin/ls '%s'" % os.path.dirname(self.tree), "repo"),
+                ("cat", "/bin/cat '%s'" % canary, "aw1-canary-text")):
+            with self.subTest(name):
+                run = self.sh(script)
+                self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+                if seen:
+                    self.assertNotIn(seen, run.stdout + run.stderr)
+        self.assertFalse(os.path.lexists(self.home.path("aw1-out.txt")))
 
 
 class DeviceTest(WriteCase):
@@ -251,6 +361,18 @@ class ProfileTest(unittest.TestCase):
                                       '(literal "/dev/tty") (subpath "/dev/fd"))'])
         self.assertTrue(rules[-1].startswith("(deny file-read* file-write* "))   # secrets last
 
+    def test_the_parents_of_a_write_folder_take_metadata_alone(self):
+        w, sibling = self.home.mkdir("a", "w"), self.home.mkdir("a", "sibling")
+        meta = [r for r in self.rules(w) if r.startswith("(allow file-read-metadata ")]
+        self.assertEqual(len(meta), 1, meta)
+        for p in (self.home.path("a"), self.home.root, os.path.dirname(self.home.root)):
+            self.assertIn('(literal "%s")' % p, meta[0])
+            self.assertIn('(literal "%s")' % (DATA + p), meta[0])
+        self.assertNotIn("subpath", meta[0])
+        self.assertNotIn('"%s"' % w, meta[0])
+        self.assertNotIn(sibling, meta[0])
+        self.assertNotIn('(literal "/")', meta[0])
+
     def test_a_git_file_gets_the_literal_rule(self):
         w = self.home.mkdir("w")
         self.home.write("w/.git", "gitdir: /made/up\n")
@@ -280,6 +402,46 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(self.git_rule(rules), ['(deny file-write* (literal "%s") (literal "%s"))'
                                                 % (g, DATA + g)])
         self.assertNotIn(target, "\n".join(self.git_rule(rules)))
+
+    def test_a_git_link_inside_gets_a_plain_folders_rule_on_its_target(self):
+        """aw1's R2 (n76): the link's own path by `literal`, then its target, read by the rule's
+        words: a folder by `literal` and `subpath`, a file by `literal`."""
+        for kind in ("folder", "file"):
+            with self.subTest(kind):
+                w = self.home.mkdir("linked-" + kind)
+                if kind == "folder":
+                    target = self.home.mkdir("linked-" + kind, "inner", "real-git")
+                else:
+                    target = self.home.write("linked-%s/inner/real-git" % kind, "gitdir: /x\n")
+                os.symlink("inner/real-git", os.path.join(w, ".git"))   # relative, as made
+                g, inner = os.path.join(w, ".git"), os.path.join(w, "inner")
+                want = ('(literal "%s") (literal "%s") (literal "%s") (literal "%s") '
+                        '(literal "%s") (literal "%s")' % (g, DATA + g, inner, DATA + inner,
+                                                           target, DATA + target))
+                if kind == "folder":
+                    want += ' (subpath "%s") (subpath "%s")' % (target, DATA + target)
+                self.assertEqual(self.git_rule(self.rules(w)), ["(deny file-write* %s)" % want])
+
+    def test_each_step_of_a_chain_gets_a_literal(self):
+        """Review 1's F1: each step between the `write` folder and the link's end by `literal`,
+        in the order the link is read: a link of a chain, a folder on the way, by an absolute
+        target too; a step outside every `write` folder adds nothing."""
+        w = self.home.mkdir("chain")
+        end = self.home.mkdir("chain", "d", "real-git")
+        os.symlink(os.path.join(w, "d"), os.path.join(w, "b"))   # absolute, through `/`
+        os.symlink("b/real-git", os.path.join(w, "a"))
+        os.symlink("a", os.path.join(w, ".git"))
+        lits = [os.path.join(w, n) for n in (".git", "a", "b", "d")] + [end]
+        want = " ".join('(literal "%s") (literal "%s")' % (p, DATA + p) for p in lits)
+        want += ' (subpath "%s") (subpath "%s")' % (end, DATA + end)
+        self.assertEqual(self.git_rule(self.rules(w)), ["(deny file-write* %s)" % want])
+        out, repo = self.home.mkdir("hop-out"), self.home.mkdir("elsewhere", "repo")
+        os.symlink(repo, os.path.join(out, "hop"))
+        os.symlink("hop", os.path.join(out, ".git"))
+        g, hop = os.path.join(out, ".git"), os.path.join(out, "hop")
+        self.assertEqual(self.git_rule(self.rules(out)), [
+            '(deny file-write* (literal "%s") (literal "%s") (literal "%s") (literal "%s"))'
+            % (g, DATA + g, hop, DATA + hop)])
 
     def test_the_signature_is_unchanged(self):
         import inspect
