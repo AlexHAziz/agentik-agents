@@ -4,8 +4,8 @@
 #   agentik agents <verb> [args...]    through the agentik front door, or
 #   agentik-agents <verb> [args...]    directly
 #
-# Each verb execs one of the tools beside this file, its args unchanged (the table
-# in `--help`). The tools are found in this file's resolved directory (readlink -f): the
+# Each verb execs one of the tools beside this file, its args unchanged (the case at the
+# foot; `--help` says what each does, in the new names alone, packet ux12-agents-verbs R2). The tools are found in this file's resolved directory (readlink -f): the
 # plugin's lib/, or the tree install-cli froze, which the launchers reach through the
 # runner, agentik-agents.py (packet a-s18). Exit: the tool's own code on dispatch;
 # install-cli's (0 done, 1 it could not); 0 for --help, help, --version and doctor (it
@@ -82,11 +82,10 @@ table() {
 	cat <<EOF
 usage: agentik agents <verb> [args...]
 
-  verb                runs (beside this file)
-  local ...           claude-local ...
-  status ...          claude-agents status ...
-  rig ...             localrig ...
-  route ...           agentroute ...
+  local ...           an interactive claude session whose subagents run on the local model
+  status ...          what every agent here is doing: one row per seat, helper and local agent
+  rig ...             bring the local inference backends up and down
+  route ...           the model-name router in front of Claude Code; route --check, its preflight
   doctor [--json]     each tool on PATH, python3, the local lane's check
   describe --json     this tool, its verbs and its reads, as JSON (agents_plug.py)
   describe config --json [KEY]
@@ -94,8 +93,6 @@ usage: agentik agents <verb> [args...]
   install-cli [--prefix P]
                       freeze this lib/, write the launcher, the agentik door and
                       the old names' links (agents_install.py, under python3)
-
-The old names on the right stay on PATH as aliases until 2026-12-31.
 EOF
 	! lane_on || lane_py help-lines
 	exit 0

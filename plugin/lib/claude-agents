@@ -845,7 +845,7 @@ def watch_secs(s: str) -> int:
 
 
 def parse(argv) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(prog="claude-agents",
+    ap = argparse.ArgumentParser(prog="agentik agents",
                                  description="What every agent on this Mac is doing right now.")
     sub = ap.add_subparsers(dest="verb", metavar="VERB")
     sub.required = True

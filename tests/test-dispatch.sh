@@ -58,7 +58,7 @@ expect "route" "1:--check" "$A" route --check
 expect "--version" "agentik-agents $V" "$A" --version
 for h in --help help -h; do
   got="$("$A" "$h")"; code=$?
-  if [ "$code" = 0 ] && printf '%s\n' "$got" | grep -q '^  route \.\.\. *agentroute \.\.\.$'; then
+  if [ "$code" = 0 ] && printf '%s\n' "$got" | grep -q '^  route \.\.\. *the model-name router '; then
     pass=$((pass + 1))
   else
     fail=$((fail + 1)); printf 'FAIL %s: exit %s\n' "$h" "$code"
@@ -186,6 +186,10 @@ if git -C "$REPO" cat-file -e "$PIN:plugin/lib/agentik-agents" 2>/dev/null; then
     # ux12-agents-verbs R1, tests/test_ux12_verbs.py); stdout and the exit code are the pin's
     elif [ "$c" = "" ] || [ "$c" = nosuchverb ]; then
       cmp -s "$F/pin.out" "$F/now.out" && cmp -s "$F/pin.code" "$F/now.code" && ok=1 || ok=
+    # the help's table names no old name now (R2, tests/test_ux12_verbs.py): stderr and the
+    # exit code are the pin's
+    elif [ "$c" = --help ] || [ "$c" = help ]; then
+      cmp -s "$F/pin.err" "$F/now.err" && cmp -s "$F/pin.code" "$F/now.code" && ok=1 || ok=
     else
       cmp -s "$F/pin.out" "$F/now.out" && cmp -s "$F/pin.err" "$F/now.err" && cmp -s "$F/pin.code" "$F/now.code" && ok=1 || ok=
     fi
