@@ -69,9 +69,12 @@ agentroute | claude-agents | claude-local | localrig | claude-fanout)
 	;;
 esac
 
+# The usage, every verb listed; given a word that is no verb, that word named first (packet
+# ux12-agents-verbs R1, GUIDE section 10).
 usage() {
+	[ $# -eq 0 ] || echo "agentik agents: no verb '$1'" >&2
 	echo "usage: agentik agents <verb> [args...] | agentik agents --help | --version" >&2
-	echo "verbs: local status rig route doctor describe install-cli help" >&2
+	echo "verbs: local status rig route doctor describe install-cli fanout api help" >&2
 	exit 2
 }
 
@@ -310,5 +313,5 @@ fanout)
 	fi
 	lane_platform
 	;;
-*) usage ;;
+*) usage "$verb" ;;
 esac

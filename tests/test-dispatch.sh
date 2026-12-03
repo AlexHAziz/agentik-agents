@@ -104,7 +104,7 @@ if "$A" nosuch 2>&1 >/dev/null | grep -q '^usage: agentik agents'; then
 else
   fail=$((fail + 1)); echo "FAIL usage line on stderr"
 fi
-if "$A" nosuch 2>&1 >/dev/null | grep -q -x 'verbs: local status rig route doctor describe install-cli help'; then
+if "$A" nosuch 2>&1 >/dev/null | grep -q -x 'verbs: local status rig route doctor describe install-cli fanout api help'; then
   pass=$((pass + 1))
 else
   fail=$((fail + 1)); echo "FAIL the usage's verbs line (describe among them, ak7)"
@@ -182,6 +182,10 @@ if git -C "$REPO" cat-file -e "$PIN:plugin/lib/agentik-agents" 2>/dev/null; then
     # `fanout` alone is the verb now: only its exit code and empty stdout are the pin's
     if [ "$c" = fanout ]; then
       cmp -s "$F/pin.code" "$F/now.code" && [ ! -s "$F/now.out" ] && ok=1 || ok=
+    # no verb, or one that is none: the usage names the word and every verb now (packet
+    # ux12-agents-verbs R1, tests/test_ux12_verbs.py); stdout and the exit code are the pin's
+    elif [ "$c" = "" ] || [ "$c" = nosuchverb ]; then
+      cmp -s "$F/pin.out" "$F/now.out" && cmp -s "$F/pin.code" "$F/now.code" && ok=1 || ok=
     else
       cmp -s "$F/pin.out" "$F/now.out" && cmp -s "$F/pin.err" "$F/now.err" && cmp -s "$F/pin.code" "$F/now.code" && ok=1 || ok=
     fi
