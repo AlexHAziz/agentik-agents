@@ -44,8 +44,10 @@ _NAME_CHAR = r"[A-Za-z0-9._-]"
 
 def held_old(bin_dir, share, names=OLD, ps="ps"):
     """The old names whose link is the form before packet ag1-old-name-links, to `<tree>/<name>`
-    in the share, and that a running process names by its path in bin_dir: the process runs from
-    that tree, which the prune counts live only while the link resolves there (R3). A link to the
+    in the share, and whose tree holds the end of a path a running process names, followed
+    through every link: by its path in bin_dir or through a person's own link to it, the process
+    runs from that tree, which the prune counts live only while the link resolves there (ag1 R3,
+    ih1-held-links R1). A link to the
     dispatcher is never held; a process list that cannot be read holds none. It runs after the
     prune, so a link whose target the prune removed is never held: it moves like any other (a
     process the prune could not see, such as one whose path holds a space, has lost its tree)."""
@@ -62,12 +64,15 @@ def held_old(bin_dir, share, names=OLD, ps="ps"):
     text, _why = agentik_install.processes(ps)
     if text is None:
         return set()
-    here = os.path.realpath(bin_dir)
+    trees = {name: os.path.dirname(os.path.realpath(os.path.join(bin_dir, name))) + "/"
+             for name in old}
     found = set()
     for token in set(re.findall(agentik_install._PATHS, text)):
-        head, base = os.path.split(token)
-        if base in old and os.path.realpath(head or "/") == here:
-            found.add(base)
+        try:
+            end = os.path.realpath(token)       # the program path followed through every link
+        except (OSError, ValueError):
+            continue
+        found.update(name for name, tree in trees.items() if end.startswith(tree))
     for name in old:        # its path as spelled, which a folder with a space keeps whole
         if re.search(re.escape(os.path.join(bin_dir, name)) + "(?!%s)" % _NAME_CHAR, text):
             found.add(name)

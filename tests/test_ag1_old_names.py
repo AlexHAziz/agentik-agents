@@ -150,6 +150,30 @@ class OldNames(unittest.TestCase):
         self.assertEqual(helped.returncode, 0, helped.stderr)
         self.assertTrue(helped.stdout.startswith("usage: agentroute"), helped.stdout[:200])
 
+    def test_12_a_persons_link_to_an_old_name_holds_its_tree(self):
+        # packet ih1-held-links R1 (review 1 of ag1, F2): a process started through a person's
+        # own link to our old link names that link's folder; its program path, followed to its
+        # end, lies in t0, so the old link is held and the third install keeps t0
+        t0 = self.tree(self.install(0))
+        link = os.path.join(self.bin, "agentroute")
+        self.old_link(t0, "agentroute")
+        mybin = os.path.join(self.home, "mybin")
+        os.makedirs(mybin)
+        os.symlink(link, os.path.join(mybin, "x"))
+        self.ps("  4242 /usr/bin/python3 %s serve" % os.path.join(mybin, "x"))
+        lines = []
+        for i in (1, 2, 3):
+            run = self.install(i)
+            lines.append(self.pruned(run))
+            self.assertTrue(os.path.isdir(t0), (i, lines))
+            self.assertEqual(os.readlink(link), os.path.join(t0, "agentroute"), i)
+            self.assertIn("kept agentroute in %s -> its tree" % self.bin, run.stdout)
+        self.assertEqual(lines[-1], "prune-trees: removed 0, kept 4 (1 live, the newest 3)")
+        self.ps()
+        run = self.install(3)
+        self.assertEqual(os.readlink(link), os.path.join(self.tree(run), "agentik-agents"))
+        self.assertFalse(os.path.exists(t0))
+
     def test_2_an_upgrade_with_no_process_moves_every_old_link(self):
         t0 = self.tree(self.install(0))
         for name in OLD:
