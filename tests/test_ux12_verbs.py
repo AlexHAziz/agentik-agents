@@ -183,5 +183,43 @@ class ClosedPipe(Home):
             self.assertIn(rc, (141, -13), argv)
 
 
+class ClosedFd(Home):
+    """Review 1's F1: a stdout closed as a descriptor (`>&-`), where Python sets `sys.stdout`
+    None, ends each entry point as f21e535 did: no traceback, the entry's own code."""
+
+    lane = ClosedPipe.lane
+
+    def shut(self, argv):
+        """argv run with fd 1 closed: (rc, stderr)."""
+        p = subprocess.run(["/bin/sh", "-c", 'exec "$@" >&-', "sh"] + list(argv),
+                           stderr=subprocess.PIPE, env=self.env, cwd=self.home, text=True,
+                           timeout=60)
+        return p.returncode, p.stderr
+
+    def test_entries(self):
+        for argv, code in (([os.path.join(LIB, "agentroute"), "--help"], 0),
+                           ([os.path.join(LIB, "agentroute"), "--version"], 0),
+                           ([os.path.join(LIB, "agents_install.py"), "--help"], 0),
+                           ([os.path.join(LIB, "agents_plug.py"), "1.0", "bogus"], 2),
+                           ([RUNNER, "route", "--help"], 0)):
+            with self.subTest(argv=[os.path.basename(argv[0])] + argv[1:]):
+                rc, err = self.shut([PY] + argv)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(rc, code, err[-300:])
+        with self.subTest(argv="the lane's CLI, nosuch"):
+            rc, err = self.shut(self.lane("nosuch"))
+            self.assertNotIn("Traceback", err)
+            self.assertEqual(rc, 2, err[-300:])
+
+    def test_install_cli(self):
+        """A done install exits 0 with fd 1 closed, so a script reads it as done."""
+        prefix = os.path.join(self.home, "pfx")
+        rc, err = self.shut([PY, RUNNER, "install-cli", "--prefix", prefix])
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(rc, 0, err[-300:])
+        self.assertTrue(os.path.exists(os.path.join(prefix, "bin", "agentik")),
+                        os.listdir(prefix) if os.path.isdir(prefix) else prefix)
+
+
 if __name__ == "__main__":
     unittest.main()
