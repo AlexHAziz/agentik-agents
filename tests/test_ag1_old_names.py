@@ -148,7 +148,7 @@ class OldNames(unittest.TestCase):
         helped = subprocess.run([link, "--help"], env={"HOME": self.home, "PATH": "/usr/bin:/bin"},
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(helped.returncode, 0, helped.stderr)
-        self.assertTrue(helped.stdout.startswith("usage: agentroute"), helped.stdout[:200])
+        self.assertTrue(helped.stdout.startswith("usage: agentik agents route"), helped.stdout[:200])
 
     def test_12_a_persons_link_to_an_old_name_holds_its_tree(self):
         # packet ih1-held-links R1 (review 1 of ag1, F2): a process started through a person's
@@ -262,7 +262,7 @@ class OldNames(unittest.TestCase):
                                                             "PATH": stub + ":/usr/bin:/bin"},
                                     capture_output=True, text=True, timeout=60)
             self.assertEqual(helped.returncode, 0, helped.stderr)
-            self.assertTrue(helped.stdout.startswith("usage: agentroute"), helped.stdout[:200])
+            self.assertTrue(helped.stdout.startswith("usage: agentik agents route"), helped.stdout[:200])
 
     def test_16_a_persons_link_to_their_own_script_in_the_bin_folder_is_left(self):
         # review 1 F1: our launcher stands in the bin folder, but a person's script beside it is
@@ -306,7 +306,7 @@ class OldNames(unittest.TestCase):
                                   text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
             self.assertEqual((got.returncode, got.stdout, got.stderr),
                              (want.returncode, want.stdout, want.stderr), mine)
-            self.assertNotIn("usage: agentik agents", got.stdout, mine)
+            self.assertNotIn("usage: agentik agents <verb>", got.stdout, mine)
 
     def test_2_an_upgrade_with_no_process_moves_every_old_link(self):
         t0 = self.tree(self.install(0))
@@ -325,7 +325,7 @@ class OldNames(unittest.TestCase):
                                 env={"HOME": self.home, "PATH": "/usr/bin:/bin"},
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(helped.returncode, 0, helped.stderr)
-        self.assertTrue(helped.stdout.startswith("usage: agentroute"), helped.stdout[:200])
+        self.assertTrue(helped.stdout.startswith("usage: agentik agents route"), helped.stdout[:200])
 
     def test_3_a_list_it_cannot_read_moves_the_link(self):
         t0 = self.tree(self.install(0))

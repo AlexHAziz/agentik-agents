@@ -11,7 +11,9 @@ the frozen tree's hash. `doctor` runs only under a sandbox-exec profile that den
 where that cannot run, the doctor captures alone skip with one printed reason. Not compared, by
 design: `fanout` and `api` (the lane's named exception) and `--version`. Part B leaves out doctor and
 install-cli against a base before packet ia1-new-machine, which changed both on purpose (no old
-name wanted or linked on a new machine); part A still compares them.
+name wanted or linked on a new machine); part A still compares them. Likewise it leaves out the
+bare call, help, --help and the unknown verb against a base before packet ux12-agents-verbs, which
+changed them on purpose (the word named and every verb listed; the help in the new names alone).
 """
 
 import json
@@ -58,6 +60,19 @@ def merge_base():
 # The captures packet ia1-new-machine changed on purpose, and the line that marks a tree after it.
 IA1_CHANGED = ("doctor", "install-cli")
 IA1_MARK = b"agentik_install._old_link("
+
+
+# The captures packet ux12-agents-verbs changed on purpose, and the line that marks a tree after it.
+UX12_CHANGED = ("bare", "help", "--help", "unknown verb")
+UX12_MARK = b"agentik agents: no verb '"
+
+
+def before_ux12(base):
+    """Whether the base's dispatcher predates packet ux12-agents-verbs."""
+    try:
+        return UX12_MARK not in git("show", "%s:plugin/lib/agentik-agents" % base)
+    except subprocess.CalledProcessError:
+        return True
 
 
 def before_ia1(base):
@@ -126,6 +141,7 @@ class OffGolden(unittest.TestCase):
                            check=True)
             cls.trees["base"] = os.path.join(dst, "plugin")
         cls.base_before_ia1 = bool(cls.base) and before_ia1(cls.base)
+        cls.base_before_ux12 = bool(cls.base) and before_ux12(cls.base)
         cls.homes = {}
         for name, config in HOMES.items():
             home = os.path.join(cls.t, "home-" + name)
@@ -180,6 +196,8 @@ class OffGolden(unittest.TestCase):
                 if name == "doctor" and not self.sandboxed:
                     continue
                 if "base" in others and name in IA1_CHANGED and self.base_before_ia1:
+                    continue
+                if "base" in others and name in UX12_CHANGED and self.base_before_ux12:
                     continue
                 with self.subTest(home=hname, capture=name, against=others):
                     got = {tree: self.launch(tree, home, name, argv) for tree in ("this",) + others}

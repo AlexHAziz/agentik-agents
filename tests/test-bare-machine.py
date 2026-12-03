@@ -158,7 +158,7 @@ class BareMachine(unittest.TestCase):
         self.assertEqual(self.ok(self.run_tool("--version", exe=launcher)).stdout,
                          "agentik-agents %s\n" % self.version)
         helped = self.ok(self.run_tool("route", "--help", exe=launcher))
-        self.assertTrue(helped.stdout.startswith("usage: agentroute"), helped.stdout[:200])
+        self.assertTrue(helped.stdout.startswith("usage: agentik agents route"), helped.stdout[:200])
         self.ok(self.run_tool("status", exe=launcher))
         # no clone path anywhere the install wrote
         for top, _dirs, files in os.walk(os.path.join(self.t, ".local")):
@@ -409,7 +409,7 @@ class BareMachine(unittest.TestCase):
             self.assertEqual(os.readlink(link), os.path.join(share, trees[0], "agentik-agents"))
             self.assertTrue(os.access(link, os.X_OK), link)
         helped = self.ok(self.run_tool("--help", exe=os.path.join(bindir, "agentroute"), home=home))
-        self.assertTrue(helped.stdout.startswith("usage: agentroute"), helped.stdout[:200])
+        self.assertTrue(helped.stdout.startswith("usage: agentik agents route"), helped.stdout[:200])
 
 
 if __name__ == "__main__":

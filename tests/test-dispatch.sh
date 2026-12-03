@@ -58,7 +58,7 @@ expect "route" "1:--check" "$A" route --check
 expect "--version" "agentik-agents $V" "$A" --version
 for h in --help help -h; do
   got="$("$A" "$h")"; code=$?
-  if [ "$code" = 0 ] && printf '%s\n' "$got" | grep -q '^  route \.\.\. *agentroute \.\.\.$'; then
+  if [ "$code" = 0 ] && printf '%s\n' "$got" | grep -q '^  route \.\.\. *the model-name router '; then
     pass=$((pass + 1))
   else
     fail=$((fail + 1)); printf 'FAIL %s: exit %s\n' "$h" "$code"
@@ -104,7 +104,7 @@ if "$A" nosuch 2>&1 >/dev/null | grep -q '^usage: agentik agents'; then
 else
   fail=$((fail + 1)); echo "FAIL usage line on stderr"
 fi
-if "$A" nosuch 2>&1 >/dev/null | grep -q -x 'verbs: local status rig route doctor describe install-cli help'; then
+if "$A" nosuch 2>&1 >/dev/null | grep -q -x 'verbs: local status rig route doctor describe install-cli fanout api help'; then
   pass=$((pass + 1))
 else
   fail=$((fail + 1)); echo "FAIL the usage's verbs line (describe among them, ak7)"
@@ -168,8 +168,10 @@ rm -f "$CONF"
 # R6: the table and every usage line stay byte for byte what they were at the pin, stdout,
 # stderr and exit; skipped where the pin's object is not in this clone. The pin was c0193bd; it
 # moved, by ak7-plug-agents's merge of main, to that row's last commit before the merge, whose
-# table holds its `doctor [--json]` and `describe` lines and whose verbs line names `describe`
-PIN=78977d4
+# table holds its `doctor [--json]` and `describe` lines and whose verbs line names `describe`;
+# then, by packet ux12-agents-verbs, to its R3 commit, whose usage names an unknown word and lists
+# every verb and whose table names no old name
+PIN=2195cc5
 if git -C "$REPO" cat-file -e "$PIN:plugin/lib/agentik-agents" 2>/dev/null; then
   mkdir "$F/pin" && git -C "$REPO" show "$PIN:plugin/lib/agentik-agents" > "$F/pin/agentik-agents"
   chmod +x "$F/pin/agentik-agents"

@@ -742,7 +742,7 @@ def serve() -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(prog="agentroute", description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="agentik agents route", description=__doc__.split("\n\n")[0])
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--serve", action="store_true", help="run the router (foreground)")
     g.add_argument("--check", action="store_true", help="preflight: router, upstream, local backend, model, policy")
@@ -762,5 +762,22 @@ def main() -> int:
     return 2
 
 
+def closed_pipe(run):
+    """`run()`'s code, or 141, the shell's code for a closed pipe, where stdout's reader has left
+    (packet ux12-agents-verbs R3): stdout then points at the null device, so the exit's flush
+    says nothing. A stdout closed at start (`>&-`) is None, left as Python leaves it, so the
+    entry's own code stands (review 1's F1). No traceback; SIGPIPE keeps Python's ignore, so a
+    socket's closed peer stays an exception."""
+    try:
+        try:
+            return run()
+        finally:
+            if sys.stdout is not None:      # None where fd 1 was closed at start (`>&-`)
+                sys.stdout.flush()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 141
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(closed_pipe(main))

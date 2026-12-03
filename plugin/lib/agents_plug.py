@@ -49,10 +49,10 @@ NEEDS = [
 ]
 # Each verb with its line of the dispatcher's `--help` table (tests/test-plug.py holds the two).
 VERBS = [
-    ("local", "claude-local ..."),
-    ("status", "claude-agents status ..."),
-    ("rig", "localrig ..."),
-    ("route", "agentroute ..."),
+    ("local", "an interactive claude session whose subagents run on the local model"),
+    ("status", "what every agent here is doing: one row per seat, helper and local agent"),
+    ("rig", "bring the local inference backends up and down"),
+    ("route", "the model-name router in front of Claude Code; route --check, its preflight"),
     ("doctor", "each tool on PATH, python3, the local lane's check"),
     ("describe", "this tool, its verbs and its reads, as JSON (agents_plug.py)"),
     ("install-cli", "freeze this lib/, write the launcher, the agentik door and the old names' "
@@ -831,5 +831,22 @@ def main(argv=None, out=sys.stdout, err=sys.stderr):
     return code
 
 
+def closed_pipe(run):
+    """`run()`'s code, or 141, the shell's code for a closed pipe, where stdout's reader has left
+    (packet ux12-agents-verbs R3): stdout then points at the null device, so the exit's flush
+    says nothing. A stdout closed at start (`>&-`) is None, left as Python leaves it, so the
+    entry's own code stands (review 1's F1). No traceback; SIGPIPE keeps Python's ignore, so a
+    socket's closed peer stays an exception."""
+    try:
+        try:
+            return run()
+        finally:
+            if sys.stdout is not None:      # None where fd 1 was closed at start (`>&-`)
+                sys.stdout.flush()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 141
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(closed_pipe(main))

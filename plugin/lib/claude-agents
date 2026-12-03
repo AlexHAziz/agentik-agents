@@ -845,7 +845,7 @@ def watch_secs(s: str) -> int:
 
 
 def parse(argv) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(prog="claude-agents",
+    ap = argparse.ArgumentParser(prog="agentik agents",
                                  description="What every agent on this Mac is doing right now.")
     sub = ap.add_subparsers(dest="verb", metavar="VERB")
     sub.required = True
@@ -880,8 +880,9 @@ def draw(args, scanner: CostScan, clear: bool) -> int:
 
 
 def main(argv=None) -> int:
-    args = parse(sys.argv[1:] if argv is None else argv)
+    # a closed stdout ends the read as it ends `cat`, its help included (ux12-agents-verbs R3)
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    args = parse(sys.argv[1:] if argv is None else argv)
     scanner = CostScan()
     if not args.watch:
         return draw(args, scanner, False)
