@@ -96,3 +96,5 @@ plugin/lib/apilane/write.py: sibling
 tests/test_al9b_implement.py: sibling
 tests/test_al9b_implement.py: home
 records: out
+# The rendered decisions block names its plugin.
+CLAUDE.md: sibling
