@@ -96,3 +96,6 @@ plugin/lib/apilane/write.py: sibling
 tests/test_al9b_implement.py: sibling
 tests/test_al9b_implement.py: home
 records: out
+# The outcome record's mandated field name is climb_decisions (the word the sibling scan flags).
+routing/agentik_routing/records.py: sibling
+tests/test_routing_records.py: sibling
