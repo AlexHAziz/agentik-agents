@@ -106,6 +106,18 @@ class PoolTests(unittest.TestCase):
                        "estimate", None)], cloud=True)
         self.assertEqual(validate_pool(p, s), [])
 
+    def test_effort_is_read_only(self):
+        src = {"max_output_tokens": 4096}
+        r = rung("a", effort=src)
+        with self.assertRaises(TypeError):
+            r.effort["max_output_tokens"] = 1
+        src["max_output_tokens"] = 1  # the caller's dict is not aliased
+        self.assertEqual(r.effort["max_output_tokens"], 4096)
+        self.assertEqual(r, rung("a"))
+        self.assertEqual(hash(r), hash(rung("a")))
+        self.assertIsInstance(pool_to_json(pool([r]))["rungs"][0]["effort"], dict)
+        json.dumps(pool_to_json(pool([r])))
+
     def test_round_trip_json(self):
         p = load_pool(LOCAL)
         self.assertEqual(pool_from_json(pool_to_json(p)), p)

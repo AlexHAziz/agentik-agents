@@ -10,6 +10,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -61,6 +62,13 @@ class LabelTests(unittest.TestCase):
                          ("at_most", "general"))
         self.assertEqual(R.label_for(POOL, [att("coder", "synthetic"),
                                             att("general", "accepted")]), ("exact", "general"))
+
+    def test_label_skipped_rung_is_at_most(self):
+        # "general" sits between coder and deep and was never tried: the floor is not known.
+        self.assertEqual(R.label_for(POOL, [att("coder", "failed_round"),
+                                            att("deep", "accepted")]), ("at_most", "deep"))
+        self.assertEqual(R.label_for(POOL, [att("general", "failed_round"),
+                                            att("deep", "accepted")]), ("exact", "deep"))
 
     def test_label_unknown_rung_raises(self):
         with self.assertRaises(ValueError):
@@ -120,6 +128,29 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(s["outcomes"], 3)
         self.assertAlmostEqual(s["first_attempt_accept_rate"], 2 / 3)
         self.assertAlmostEqual(s["mean_cost"], 2.0)
+
+    def test_summary_pool_filter(self):
+        R.write_outcome(self.db, outcome("a", cost=1.0))
+        R.write_outcome(self.db, replace(outcome("b", cost=500.0), pool="cloud"))
+        s = R.summary(self.db, pool="local")
+        self.assertEqual((s["outcomes"], s["mean_cost"]), (1, 1.0))
+        self.assertEqual(R.summary(self.db, pool="cloud")["mean_cost"], 500.0)
+
+    def test_summary_mixed_pools_needs_pool(self):
+        R.write_outcome(self.db, outcome("a"))
+        R.write_outcome(self.db, replace(outcome("b"), pool="cloud"))
+        with self.assertRaises(ValueError):
+            R.summary(self.db)
+
+    def test_summary_skips_leading_infra(self):
+        R.write_outcome(self.db, outcome("a", attempts=(
+            att("coder", "infra"), att("coder", "accepted"))))
+        R.write_outcome(self.db, outcome("b", attempts=(
+            att("coder", "infra"), att("coder", "failed_round"), att("general", "accepted"))))
+        R.write_outcome(self.db, outcome("c", attempts=(att("coder", "infra"),)))
+        s = R.summary(self.db)
+        self.assertAlmostEqual(s["first_attempt_accept_rate"], 0.5)
+        self.assertEqual(s["outcomes"], 3)
 
     def test_summary_empty_and_since(self):
         empty = {"outcomes": 0, "first_attempt_accept_rate": 0.0, "mean_cost": 0.0}

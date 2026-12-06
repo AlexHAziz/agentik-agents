@@ -22,7 +22,12 @@ def load_script(skill: str, module: str, root: Path = SKILLS_ROOT) -> ModuleType
     if spec is None or spec.loader is None:
         raise ImportError("cannot load %s" % path)
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    sys.modules[spec.name] = mod  # dataclasses with postponed annotations look the module up here
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop(spec.name, None)
+        raise
     return mod
 
 

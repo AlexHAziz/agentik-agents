@@ -6,6 +6,7 @@ checks shape only and raises `PoolError`.
 """
 import json
 import math
+import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, List, Mapping, Optional, Tuple
@@ -36,6 +37,11 @@ class Rung:
     cost: float
     cost_source: str
     cost_updated_at: Optional[str]
+
+    def __post_init__(self) -> None:
+        # Read-only once built, so a skill script cannot change it after the guard has checked it.
+        if isinstance(self.effort, Mapping):
+            object.__setattr__(self, "effort", types.MappingProxyType(dict(self.effort)))
 
     def _key(self) -> Tuple:
         return (self.id, self.model, self.runtime, _effort_key(self.effort), self.capability,

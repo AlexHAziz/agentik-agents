@@ -51,7 +51,7 @@ def assess(task: TaskInfo, rubric: str,
         return fallback_assessment(task)
     try:
         result = _parse(chat(rubric, _user_text(task)))
-    except (OSError, ValueError, TypeError):
+    except Exception:  # a failing or junk assessor costs accuracy, never blocks the bead
         result = None
     return result or fallback_assessment(task)
 

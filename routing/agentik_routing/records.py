@@ -60,13 +60,14 @@ class WaveRecord:
 
 
 def label_for(pool: Pool, attempts: Sequence[AttemptRecord]) -> Tuple[str, Optional[str]]:
-    """(label, passing_rung): "exact" when a strictly lower rung failed or was synthetic-rejected,
+    """(label, passing_rung): "exact" when an attempt on the rung directly below the first
+    accepted rung failed or was synthetic-rejected (so the cheapest passing rung is known),
     "at_most" when the first accepted rung is only an upper bound, "unknown" with no accept.
     Raises ValueError when an attempt names a rung the pool does not have."""
     index = [pool.index(a.rung_id) for a in attempts]
     for i, a in enumerate(attempts):
         if a.result == "accepted":
-            exact = any(b.result in LOWER_FAILURES and index[j] < index[i]
+            exact = any(b.result in LOWER_FAILURES and index[j] == index[i] - 1
                         for j, b in enumerate(attempts))
             return ("exact" if exact else "at_most"), a.rung_id
     return "unknown", None
@@ -142,10 +143,22 @@ def waves(db: Path, model: Optional[str] = None, kind: Optional[str] = None) -> 
                        r[8], r[9], r[10]) for r in rows]
 
 
-def summary(db: Path, since: Optional[str] = None) -> Dict[str, float]:
-    recs = outcomes(db, since)
+def summary(db: Path, since: Optional[str] = None,
+            pool: Optional[str] = None) -> Dict[str, float]:
+    """Outcome count, first-attempt accept rate and mean cost, over one pool when `pool` is given.
+
+    Costs of different pools have different units, so without `pool` the outcomes must all come
+    from one pool (ValueError otherwise). Leading `infra` attempts are not the model's, so the
+    first attempt is the first non-infra one; a bead with only infra attempts is left out of
+    the rate.
+    """
+    recs = [r for r in outcomes(db, since) if pool is None or r.pool == pool]
+    if len({r.pool for r in recs}) > 1:
+        raise ValueError("summary needs pool= when outcomes span pools")
     if not recs:
         return {"outcomes": 0, "first_attempt_accept_rate": 0.0, "mean_cost": 0.0}
-    first = sum(1 for r in recs if r.attempts and r.attempts[0].result == "accepted")
-    return {"outcomes": len(recs), "first_attempt_accept_rate": first / len(recs),
+    firsts = [next((a for a in r.attempts if a.result != "infra"), None) for r in recs]
+    judged = [a for a in firsts if a is not None]
+    rate = sum(1 for a in judged if a.result == "accepted") / len(judged) if judged else 0.0
+    return {"outcomes": len(recs), "first_attempt_accept_rate": rate,
             "mean_cost": sum(r.total_cost for r in recs) / len(recs)}

@@ -3,6 +3,7 @@
 
     python3 tests/test_routing_router.py [Class]
 """
+import http.client
 import os
 import sys
 import tempfile
@@ -77,6 +78,20 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(seen[0].count("z"), 6000)
 
 
+class AssessRobustnessTests(unittest.TestCase):
+    def test_any_exception_from_chat_falls_back(self):
+        for exc in (RuntimeError("x"), KeyError("choices"), http.client.IncompleteRead(b"")):
+            def boom(s, u, exc=exc):
+                raise exc
+            self.assertEqual(route.assess(task(), "rub", boom).assessor, "fallback")
+
+    def test_base_exception_is_not_swallowed(self):
+        def stop(s, u):
+            raise KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            route.assess(task(), "rub", stop)
+
+
 class PickRungTests(unittest.TestCase):
     def setUp(self):
         self.pool = load_pool(LOCAL)
@@ -126,6 +141,24 @@ class SkillMdTests(unittest.TestCase):
             p.mkdir(parents=True)
             (p / "m.py").write_text("X = 7\n")
             self.assertEqual(skills.load_script("s", "m", Path(d)).X, 7)
+
+    def test_load_script_allows_postponed_dataclass(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s" / "scripts"
+            p.mkdir(parents=True)
+            (p / "m.py").write_text(
+                "from __future__ import annotations\nfrom dataclasses import dataclass\n\n"
+                "@dataclass\nclass C:\n    x: int = 3\n")
+            self.assertEqual(skills.load_script("s", "m", Path(d)).C().x, 3)
+
+    def test_failed_load_leaves_no_module_behind(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s" / "scripts"
+            p.mkdir(parents=True)
+            (p / "bad.py").write_text("raise RuntimeError('no')\n")
+            with self.assertRaises(RuntimeError):
+                skills.load_script("s", "bad", Path(d))
+            self.assertNotIn("agentik_skill_s_bad", sys.modules)
 
 
 if __name__ == "__main__":
