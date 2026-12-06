@@ -2,12 +2,14 @@
 import dataclasses
 import json
 import sys
+from pathlib import Path
 from typing import List
 
 from .settings import (Settings, SettingsError, accept_settings, load_settings,
                        save_settings, settings_path)
 
-USAGE = "usage: agentik_routing settings show | set KEY VALUE | accept"
+USAGE = ("usage: agentik_routing settings show | set KEY VALUE | accept"
+         " | snapshot --repo PATH [--db PATH] [--push]")
 KEYS = ("paid_budget_usd", "cloud_enabled", "approved_paid_models", "snapshot_push")
 
 
@@ -48,8 +50,29 @@ def _run(argv: List[str]) -> int:
     return 0
 
 
+def _snapshot(argv: List[str]) -> int:
+    import argparse
+    from .records import summary
+    from .snapshot import snapshot
+    ap = argparse.ArgumentParser(prog="agentik_routing snapshot")
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--push", action="store_true")
+    try:
+        args = ap.parse_args(argv)
+    except SystemExit as e:
+        return 2 if e.code else 0
+    push = args.push or load_settings(settings_path()).snapshot_push
+    metrics = summary(Path(args.db)) if args.db else None
+    sha = snapshot(Path(args.repo), metrics=metrics, push=push)
+    print(sha or "unchanged")
+    return 0
+
+
 def main(argv: List[str]) -> int:
     try:
+        if argv and argv[0] == "snapshot":
+            return _snapshot(argv[1:])
         return _run(argv)
     except SettingsError as e:
         print("agentik_routing: %s" % e, file=sys.stderr)
