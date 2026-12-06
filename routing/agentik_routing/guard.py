@@ -5,6 +5,7 @@ closed: anything it cannot positively allow is refused. It imports nothing from 
 Each refusal appends one JSON line to `log_path` when one is set.
 """
 import json
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,8 @@ from .settings import Settings
 from .types import CodeWave, Idle, ReviewWave, Swap
 
 MAX_PARALLEL = 8
+LOCAL_UNIT = "machine-seconds-per-attempt"
+LOCAL_RUNTIME = "opencode"
 
 
 @dataclass(frozen=True)
@@ -40,15 +43,34 @@ class Guard:
                 self.log_path.parent.mkdir(parents=True, exist_ok=True)
                 with open(str(self.log_path), "a", encoding="utf-8") as f:
                     f.write(line + "\n")
-            except OSError:
-                pass  # a log that cannot be written never turns a refusal into an allow
+            except OSError as e:  # never turns a refusal into an allow, but is not silent
+                sys.stderr.write("agentik-routing guard: could not write refusal log: %s\n" % e)
         return Verdict(False, reason)
 
     # -- rungs ----------------------------------------------------------------------------
+    @staticmethod
+    def _locality_reason(pool: Pool) -> Optional[str]:
+        """A pool's own `cloud` flag is not trusted: a rung is paid unless its pool is local,
+        and a local pool holds only opencode rungs under the local unit."""
+        if pool.cloud:
+            if pool.unit == LOCAL_UNIT:
+                return "cloud pool %r must not use the local unit" % (pool.name,)
+            return None
+        if pool.unit != LOCAL_UNIT:
+            return "local pool %r must use unit %s" % (pool.name, LOCAL_UNIT)
+        bad = [r.id for r in pool.rungs if r.runtime != LOCAL_RUNTIME]
+        if bad:
+            return "local pool %r may hold only %s rungs, not %s" % (
+                pool.name, LOCAL_RUNTIME, ", ".join(map(str, bad)))
+        return None
+
     def _rung_reason(self, pool: Pool, rung_id: str) -> Optional[str]:
         s = self.settings
         if pool.cloud and not s.cloud_enabled:
             return "cloud disabled in settings"
+        locality = self._locality_reason(pool)
+        if locality:
+            return locality
         problems = validate_pool(pool, s)
         if problems:
             return "pool %r is invalid: %s" % (pool.name, problems[0])
@@ -95,8 +117,25 @@ class Guard:
                 return True
         return False
 
+    @staticmethod
+    def _shape_reason(action: Any) -> Optional[str]:
+        """Exact builtin types only: look-alike objects can lie to == and len()."""
+        if type(action) is not Idle:
+            if type(action) in (CodeWave, Swap) and type(action.model) is not str:
+                return "action model must be a str"
+            if type(action) in (CodeWave, ReviewWave):
+                ids = action.bead_ids
+                if type(ids) is not tuple or any(type(b) is not str for b in ids):
+                    return "action bead_ids must be a tuple of str"
+        return None
+
     def _action_reason(self, action: Any, pools: Sequence[Pool],
                        limits: Mapping[str, int]) -> Optional[str]:
+        if type(action) not in (CodeWave, ReviewWave, Swap, Idle):
+            return "unknown action type %s" % type(action).__name__
+        shape = self._shape_reason(action)
+        if shape:
+            return shape
         if isinstance(action, (ReviewWave, Idle)):
             return None
         if isinstance(action, Swap):
@@ -118,7 +157,7 @@ class Guard:
                 if n > cap:
                     return "wave of %d is over limit %d for %r" % (n, cap, action.model)
             return None
-        return "unknown action type %s" % type(action).__name__
+        return "unknown action type %s" % type(action).__name__  # unreachable: shape-checked
 
     def check_action(self, action: Any, pools: Sequence[Pool],
                      limits: Mapping[str, int]) -> Verdict:
@@ -130,7 +169,7 @@ class Guard:
             return _OK
         detail = {"action": type(action).__name__}
         model = getattr(action, "model", None)
-        if isinstance(model, str):
+        if type(model) is str:
             detail["model"] = model
         return self._refuse("action", reason, detail)
 
@@ -138,8 +177,10 @@ class Guard:
     def check_pool_update(self, old: Optional[Pool], new: Pool) -> Verdict:
         try:
             reason = None  # type: Optional[str]
-            if new.cloud and (old is None or not old.cloud):
-                reason = "cloud flag cannot be turned on by an update"
+            if new.cloud != (old.cloud if old is not None else False):
+                reason = "cloud flag cannot be changed by an update"
+            elif self._locality_reason(new):
+                reason = self._locality_reason(new)
             else:
                 problems = validate_pool(new, self.settings)
                 if problems:

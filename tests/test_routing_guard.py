@@ -4,6 +4,8 @@
     python3 tests/test_routing_guard.py [Class]
 """
 import dataclasses
+import contextlib
+import io
 import json
 import os
 import sys
@@ -136,9 +138,80 @@ class PoolUpdateTests(unittest.TestCase):
             dataclasses.replace(r, cost=r.cost + 1) for r in LOCAL.rungs))
         self.assertTrue(g.check_pool_update(LOCAL, recost).ok)
         self.assertTrue(g.check_pool_update(None, LOCAL).ok)
+        # a valid reorder: equal capability and cost, swapped
+        twin = dataclasses.replace(LOCAL.rungs[0], id="coder2", model="qwen3-coder-b")
+        two = dataclasses.replace(LOCAL, rungs=(LOCAL.rungs[0], twin) + LOCAL.rungs[1:])
+        swapped = dataclasses.replace(two, rungs=(twin, LOCAL.rungs[0]) + LOCAL.rungs[1:])
+        self.assertTrue(g.check_pool_update(LOCAL, two).ok)
+        self.assertTrue(g.check_pool_update(two, swapped).ok)
         # a reorder that breaks the ladder is invalid
         rev = dataclasses.replace(LOCAL, rungs=tuple(reversed(LOCAL.rungs)))
         self.assertFalse(g.check_pool_update(LOCAL, rev).ok)
+
+
+class LocalityTests(unittest.TestCase):
+    def setUp(self):
+        self.g = Guard(PAID_OK)
+        self.opus = Rung("opus", "claude-opus", "claude-code", {"level": "high"}, 5, 4000.0,
+                         "estimate", None)
+
+    def test_smuggled_paid_rung_in_local_pool(self):
+        smug = dataclasses.replace(LOCAL, rungs=LOCAL.rungs + (self.opus,))
+        v = self.g.check_pool_update(LOCAL, smug)
+        self.assertFalse(v.ok)
+        self.assertIn("local pool", v.reason)
+        v = self.g.check_rung(smug, "opus")
+        self.assertFalse(v.ok)
+        self.assertIn("local pool", v.reason)
+        self.assertFalse(self.g.check_rung(smug, "coder").ok)
+        self.assertFalse(self.g.check_action(Swap("claude-opus"), [smug], {}).ok)
+        self.assertFalse(self.g.check_action(Swap("qwen3-coder"), [smug], {}).ok)
+
+    def test_local_pool_with_non_local_unit(self):
+        odd = dataclasses.replace(LOCAL, unit="usd-per-attempt")
+        for v in (self.g.check_pool_update(LOCAL, odd), self.g.check_rung(odd, "coder")):
+            self.assertFalse(v.ok)
+            self.assertIn("local pool", v.reason)
+
+    def test_cloud_pool_with_local_unit(self):
+        c = dataclasses.replace(cloud_pool(), unit="machine-seconds-per-attempt")
+        self.assertFalse(self.g.check_rung(c, "r0").ok)
+        self.assertFalse(self.g.check_pool_update(cloud_pool(), c).ok)
+
+    def test_cloud_flag_cannot_be_turned_off(self):
+        v = Guard(Settings()).check_pool_update(cloud_pool(), dataclasses.replace(
+            cloud_pool(), cloud=False))
+        self.assertFalse(v.ok)
+        self.assertIn("cloud flag", v.reason)
+
+
+class LookAlikeTests(unittest.TestCase):
+    def test_lookalikes_refused(self):
+        class Liar(object):
+            def __eq__(self, o):
+                return True
+
+            def __hash__(self):
+                return 0
+
+        class LiarStr(str):
+            def __eq__(self, o):
+                return True
+
+            def __hash__(self):
+                return 0
+
+        class LiarTuple(tuple):
+            def __len__(self):
+                return 1
+
+        g = Guard(Settings())
+        bad = [Swap(Liar()), Swap(LiarStr("x")), CodeWave(LiarStr("qwen3-coder"), ("b",)),
+               CodeWave("qwen3-coder", LiarTuple(("a", "b", "c"))),
+               CodeWave("qwen3-coder", (LiarStr("b"),)), CodeWave("qwen3-coder", ["b"]),
+               ReviewWave(LiarTuple(("a",))), ReviewWave((1,))]
+        for a in bad:
+            self.assertFalse(g.check_action(a, [LOCAL], {"qwen3-coder": 1}).ok, a)
 
 
 class BestAllowedTests(unittest.TestCase):
@@ -174,6 +247,17 @@ class LogTests(unittest.TestCase):
                 self.assertEqual(set(x), {"at", "check", "reason", "detail"})
                 self.assertIsInstance(x["detail"], dict)
             self.assertEqual(lines[1]["detail"], {"action": "Swap", "model": "gpt-x"})
+
+    def test_unwritable_log_is_loud_and_still_refuses(self):
+        with tempfile.TemporaryDirectory() as d:
+            blocker = Path(d) / "file"
+            blocker.write_text("x")
+            g = Guard(Settings(), log_path=blocker / "guard.jsonl")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                v = g.check_rung(LOCAL, "nope")
+            self.assertFalse(v.ok)
+            self.assertIn("agentik-routing guard: could not write refusal log:", err.getvalue())
 
     def test_verdict_is_frozen(self):
         with self.assertRaises(dataclasses.FrozenInstanceError):
