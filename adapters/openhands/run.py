@@ -189,8 +189,10 @@ def main():
     parser.add_argument("--rules", type=Path, help="Versioned UTF-8 rules file, limited to 8192 bytes.")
     parser.add_argument("--interrupt-after-write", action="store_true")
     args = parser.parse_args()
-    if any(not re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", s) for s in (args.run_id, args.attempt_id, args.model)):
+    if any(not re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", s) for s in (args.run_id, args.attempt_id)):
         parser.error("invalid identifier")
+    if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}(?:/[A-Za-z0-9_.:-]{1,96})?", args.model):
+        parser.error("invalid model identifier")
     if not 1 <= args.port <= 65535 or args.workspace.is_symlink() or not args.workspace.is_dir():
         parser.error("invalid port or workspace")
     args.workspace = args.workspace.resolve()

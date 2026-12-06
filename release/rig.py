@@ -196,6 +196,27 @@ def operate(args):
         if current["status"]!="intent":
             return current
         descriptor=json.loads(reg["descriptor"])
+        pool_role=getattr(args,"model_pool",None)
+        route_file=meta/"model-route.json"
+        pool_route=None
+        if pool_role or route_file.exists():
+            if descriptor.get("profile")!="openhands":
+                raise ValueError("pool_requires_openhands_adapter")
+            if route_file.exists():
+                pool_route=json.loads(scoped.checker.read_file(route_file,16384))
+                if pool_role and pool_route["role"]!=pool_role:
+                    raise ValueError("attempt_pool_already_bound")
+            else:
+                sys.path.insert(0,str(REPO/"release"))
+                import agentik_model_pool as mp
+                db=mp.database(mp.DEFAULT_DB)
+                try:
+                    selected=mp.resolve(mp.read_pools(db)[pool_role],mp.inventory())
+                finally:
+                    db.close()
+                pool_route={"role":pool_role,"model":selected["model"],"port":mp.PORTS[selected["provider"]],
+                            "pool_revision":selected["pool_revision"]}
+                scoped.immutable(route_file,scoped.encoded(pool_route))
         if reg["form"]=="executable":
             path=Path(descriptor["manifest"])
             spec,exe=manifest(path)
@@ -212,6 +233,8 @@ def operate(args):
             if descriptor["profile"]=="openhands":
                 runtime=REPO/"adapters/openhands/run.py"
                 extra=["--run-id",args.run_id,"--attempt-id",args.attempt_id]
+                if pool_route:
+                    extra.extend(["--model",pool_route["model"],"--port",str(pool_route["port"])])
             else:
                 check_binary(Path(descriptor["binary"]))
                 runtime=REPO/"adapters/acp/qualify.py"
@@ -225,6 +248,10 @@ def operate(args):
 
 
 def main():
+    if sys.argv[1:2] == ["model-pool"]:
+        sys.path.insert(0, str(REPO / "release"))
+        from agentik_model_pool import main as pool_main
+        return pool_main(sys.argv[2:])
     if sys.argv[1:2] == ["project-task"]:
         sys.path.insert(0, str(REPO / "release"))
         from project_task import main as project_main
@@ -251,6 +278,8 @@ def main():
             cmd.add_argument("--rules",required=True,type=Path)
         if op=="dispatch":
             cmd.add_argument("--inputs",type=Path)
+            cmd.add_argument("--model-pool",choices=("code","regression"),
+                             help="bind an OpenHands attempt to the first available local pool member")
         if op=="handoff":
             cmd.add_argument("--seq",required=True,type=int)
     args=p.parse_args()
