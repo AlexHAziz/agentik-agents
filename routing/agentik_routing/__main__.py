@@ -9,7 +9,7 @@ from .settings import (Settings, SettingsError, accept_settings, load_settings,
                        save_settings, settings_path)
 
 USAGE = ("usage: agentik_routing settings show | set KEY VALUE | accept"
-         " | snapshot --repo PATH [--db PATH] [--push]")
+         " | snapshot --repo PATH [--db PATH] [--pool NAME] [--push]")
 KEYS = ("paid_budget_usd", "cloud_enabled", "approved_paid_models", "snapshot_push")
 
 
@@ -57,13 +57,14 @@ def _snapshot(argv: List[str]) -> int:
     ap = argparse.ArgumentParser(prog="agentik_routing snapshot")
     ap.add_argument("--repo", required=True)
     ap.add_argument("--db")
+    ap.add_argument("--pool", default="local")
     ap.add_argument("--push", action="store_true")
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:
         return 2 if e.code else 0
     push = args.push or load_settings(settings_path()).snapshot_push
-    metrics = summary(Path(args.db)) if args.db else None
+    metrics = summary(Path(args.db), pool=args.pool) if args.db else None
     sha = snapshot(Path(args.repo), metrics=metrics, push=push)
     print(sha or "unchanged")
     return 0

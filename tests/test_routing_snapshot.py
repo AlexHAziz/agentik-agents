@@ -89,6 +89,16 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(git(self.repo, "log", "-1", "--format=%an <%ae>", sha).strip(),
                          "agentik-routing <agentik-routing@localhost>")
 
+    def test_message_carries_diff_summary(self):
+        sha1 = snapshot(self.repo, now_iso="2026-12-06T03:17:00+00:00")
+        self.assertIn("initial snapshot", git(self.repo, "log", "-1", "--format=%B", sha1))
+        self.skill.write_text("v2 changed\n")
+        sha2 = snapshot(self.repo, now_iso="2026-12-07T03:17:00+00:00")
+        msg = git(self.repo, "log", "-1", "--format=%B", sha2)
+        self.assertIn("routing/skills/router/SKILL.md", msg)
+        self.assertIn("1 file changed", msg)
+        self.assertNotIn("initial snapshot", msg)
+
     def test_push_uses_remote(self):
         bare = self.root / "origin.git"
         git(self.root, "init", "-q", "--bare", str(bare))
@@ -113,6 +123,20 @@ class SnapshotTests(unittest.TestCase):
             out.seek(0)
             self.assertEqual(main(["snapshot", "--repo", str(self.repo)]), 0)
         self.assertEqual(out.getvalue().strip(), "unchanged")
+
+    def test_cli_db_summary_uses_local_pool(self):
+        db = self.root / "r.db"
+        from agentik_routing import records as R
+        for bead, pool in (("a", "local"), ("b", "cloud")):
+            R.write_outcome(db, R.OutcomeRecord(
+                bead, "d", pool, "code", 2, "fallback", {},
+                (R.AttemptRecord("coder", "accepted", 1.0, None),), (), 1.0, "at_most", "coder",
+                "2026-12-06T00:00:00Z"))
+        env = {"AGENTIK_ROUTING_SETTINGS": str(self.root / "settings.json")}
+        with unittest.mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["snapshot", "--repo", str(self.repo), "--db", str(db)]), 0)
+        self.assertEqual(json.loads(git(self.repo, "show", "%s:metrics.json" % BRANCH))["outcomes"], 1)
 
     def test_cli_bad_settings_returns_2(self):
         bad = self.root / "settings.json"

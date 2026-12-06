@@ -52,6 +52,11 @@ def snapshot(repo: Path, subdir: str = "routing/skills", branch: str = "skills-s
             old = _git(repo, env, "rev-parse", "%s^{tree}" % parent).stdout.strip()
             if old == tree:
                 return None
+        if parent:
+            stat = _git(repo, env, "diff-tree", "--stat", old, tree).stdout.strip()
+        else:
+            stat = "initial snapshot"
+        message += "\n" + stat + "\n"
         cmd: List[str] = ["commit-tree", tree]
         if parent:
             cmd += ["-p", parent]

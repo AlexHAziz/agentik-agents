@@ -41,8 +41,9 @@ Bounds:
 - With paid models approved, you may re-cost, reorder and re-rate those models, but never add
   one. Only the user adds a paid model, by approving it in settings.
 - After measuring, rungs must stay in order of cost and capability. If a measurement puts a
-  rung out of order, the guard refuses the update and the file stays as it was. Report that to
-  the user instead of forcing it.
+  rung out of order, the guard refuses the update and the file stays as it was. Use
+  `curate.recost`: it measures, writes through the guard, and on a refusal appends an
+  `out_of_order` suggestion for the user instead of forcing it.
 <!-- evolvable:end -->
 
 ## Do not edit

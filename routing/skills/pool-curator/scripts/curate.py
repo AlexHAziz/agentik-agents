@@ -42,6 +42,21 @@ def measure_costs(pool: Pool, history: Sequence[OutcomeRecord], now_iso: str,
     return replace(pool, rungs=tuple(rungs))
 
 
+def recost(path: Path, history: Sequence[OutcomeRecord], now_iso: str, guard: Guard,
+           suggestions_path: Path) -> Verdict:
+    """Measure the pool file's costs and write them if the guard accepts.
+
+    A refusal (such as one measurement putting a rung out of order) leaves the file as it was and
+    appends an `out_of_order` suggestion carrying the guard's reason, so the user hears of it.
+    """
+    path = Path(path)
+    verdict = update_pool_file(path, measure_costs(load_pool(path), history, now_iso), guard)
+    if not verdict.ok:
+        append_suggestions(suggestions_path,
+                           [Suggestion("out_of_order", "*", verdict.reason, now_iso)])
+    return verdict
+
+
 def inventory_report(pool: Pool, served: Mapping[str, Sequence[str]],
                      now_iso: str) -> List[Suggestion]:
     """Suggestions only: pool models no machine serves, and (local pools) served models in no rung."""

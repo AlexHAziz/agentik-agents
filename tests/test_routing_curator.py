@@ -114,6 +114,39 @@ class UpdateFileTests(unittest.TestCase):
             cur.update_pool_file(Path(self.tmp) / "nope.json", load_pool(LOCAL), self.guard)
 
 
+class RecostTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.path = Path(self.tmp) / "local.json"
+        shutil.copyfile(str(LOCAL), str(self.path))
+        self.sugg = Path(self.tmp) / "suggestions.jsonl"
+        self.guard = Guard(Settings())
+
+    def test_recost_writes_a_valid_measurement(self):
+        v = cur.recost(self.path, coder_history([100, 200, 300, 400, 500]), NOW, self.guard,
+                       self.sugg)
+        self.assertTrue(v.ok)
+        self.assertEqual(load_pool(self.path).rung("coder").cost, 300.0)
+        self.assertFalse(self.sugg.exists())
+
+    def test_refused_recost_leaves_a_suggestion(self):
+        old = self.path.read_bytes()
+        v = cur.recost(self.path, coder_history([2000] * 5), NOW, self.guard, self.sugg)
+        self.assertFalse(v.ok)
+        self.assertEqual(self.path.read_bytes(), old)
+        rows = [json.loads(l) for l in self.sugg.read_text().splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["kind"], rows[0]["model"], rows[0]["created_at"]),
+                         ("out_of_order", "*", NOW))
+        self.assertEqual(rows[0]["detail"], v.reason)
+        cur.recost(self.path, coder_history([2000] * 5), NOW, self.guard, self.sugg)
+        self.assertEqual(len(self.sugg.read_text().splitlines()), 1)
+
+    def test_skill_md_points_at_recost(self):
+        self.assertIn("recost", skills.read_skill("pool-curator"))
+
+
 class InventoryTests(unittest.TestCase):
     def test_inventory_report(self):
         pool = load_pool(LOCAL)
