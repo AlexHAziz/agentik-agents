@@ -27,6 +27,8 @@ def _oldest_first(beads: Sequence[ReadyBead]) -> list:
 
 
 def plan_next(state: MachineState) -> Action:
+    if state.in_flight:
+        return Idle("wave in flight")
     if state.awaiting_review:
         return ReviewWave(tuple(state.awaiting_review))
     elsewhere = [b for b in state.ready

@@ -24,9 +24,10 @@ sched = skills.load_script("scheduler", "schedule")
 NOW = 100000.0
 
 
-def state(loaded="a", servable=("a", "b", "c"), ready=(), review=(), limits=None, now=NOW):
+def state(loaded="a", servable=("a", "b", "c"), ready=(), review=(), limits=None, now=NOW,
+          in_flight=()):
     return MachineState("mac", loaded, frozenset(servable), tuple(ready), tuple(review),
-                        dict(limits or {}), now)
+                        dict(limits or {}), now, tuple(in_flight))
 
 
 def rb(bead_id, model, age=10):
@@ -40,6 +41,16 @@ def wave(model="a", parallel=2, n=None, errors=0, kind="code"):
 
 
 class PlanNextTests(unittest.TestCase):
+    def test_in_flight_work_means_idle(self):
+        s = state(ready=[rb("x", "b", 99999)], review=("r1",), in_flight=("w1",))
+        self.assertEqual(sched.plan_next(s), Idle("wave in flight"))
+        s = state(ready=[rb("x", "a")], in_flight=("w1",))
+        self.assertEqual(sched.plan_next(s), Idle("wave in flight"))
+
+    def test_in_flight_defaults_to_empty(self):
+        s = MachineState("mac", "a", frozenset("a"), (), (), {}, NOW)
+        self.assertEqual(s.in_flight, ())
+
     def test_review_first(self):
         s = state(ready=[rb("x", "a")], review=("r2", "r1"))
         self.assertEqual(sched.plan_next(s), ReviewWave(("r2", "r1")))
@@ -176,7 +187,7 @@ class SkillMdTests(unittest.TestCase):
         self.assertEqual(skills.read_skill("scheduler"), text)
         section = skills.evolvable_section(text)
         self.assertTrue(section.strip())
-        for word in ("awaiting_review", "1800", "starving", "oldest", "most ready beads",
+        for word in ("in_flight", "wave in flight", "awaiting_review", "1800", "starving", "oldest", "most ready beads",
                      "Idle", "servable", "adjust_limit", "3 ", "limit - 1", "limit + 1"):
             self.assertIn(word, section)
 

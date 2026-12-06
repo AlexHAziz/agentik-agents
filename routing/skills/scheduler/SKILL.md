@@ -22,6 +22,8 @@ calls it directly. It does not run it as a command.
 <!-- evolvable:begin -->
 `plan_next` applies these rules in order and returns on the first that fires:
 
+0. `in_flight` (beads coding or under review on this machine) is not empty: return `Idle` with
+   the reason "wave in flight". Never swap the model or start another wave under running work.
 1. `awaiting_review` is not empty: return a `ReviewWave` of all of them, in the given order.
 2. A ready bead whose model is not loaded, is servable, and has waited at least 1800 seconds
    (`STARVATION_SECONDS`) is starving. If any is, return a `Swap` to the model of the oldest

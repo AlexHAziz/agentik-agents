@@ -54,6 +54,7 @@ class MachineState:
     awaiting_review: Tuple[str, ...]
     limits: Mapping[str, int]
     now: float
+    in_flight: Tuple[str, ...] = ()  # beads coding or under review on this machine right now
 
 
 @dataclass(frozen=True)
