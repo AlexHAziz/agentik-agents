@@ -1,0 +1,184 @@
+#!/usr/bin/python3
+"""Routing guard: rung, action and pool-update checks, best_allowed, the refusal log.
+
+    python3 tests/test_routing_guard.py [Class]
+"""
+import dataclasses
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.realpath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(REPO, "routing"))
+from agentik_routing.guard import MAX_PARALLEL, Guard, Verdict  # noqa: E402
+from agentik_routing.pools import Pool, Rung, load_pool  # noqa: E402
+from agentik_routing.settings import Settings  # noqa: E402
+from agentik_routing.types import CodeWave, Idle, ReviewWave, Swap  # noqa: E402
+
+LOCAL = load_pool(Path(REPO) / "routing/skills/pool-curator/references/pools/local.json")
+
+
+def cloud_pool(models=("gpt-x",)):
+    rungs = tuple(Rung("r%d" % i, m, "claude-code", {"level": "high"}, 3 + i, 1.0 + i, "estimate",
+                       None) for i, m in enumerate(models))
+    return Pool("paid", "usd-per-attempt", True, rungs)
+
+
+PAID_OK = Settings(paid_budget_usd=10.0, cloud_enabled=True,
+                   approved_paid_models=frozenset({"gpt-x"}))
+
+
+class RungTests(unittest.TestCase):
+    def test_local_rung_allowed(self):
+        self.assertTrue(Guard(Settings()).check_rung(LOCAL, "coder").ok)
+
+    def test_unknown_rung_refused(self):
+        v = Guard(Settings()).check_rung(LOCAL, "nope")
+        self.assertFalse(v.ok)
+        self.assertIn("unknown rung", v.reason)
+
+    def test_invalid_pool_refused(self):
+        bad = dataclasses.replace(LOCAL, rungs=LOCAL.rungs + (LOCAL.rungs[0],))
+        v = Guard(Settings()).check_rung(bad, "coder")
+        self.assertFalse(v.ok)
+        self.assertIn("duplicate rung id", v.reason)
+
+    def test_cloud_rung_refused_in_zero_cloud(self):
+        v = Guard(Settings()).check_rung(cloud_pool(), "r0")
+        self.assertFalse(v.ok)
+        self.assertIn("cloud disabled", v.reason)
+
+    def test_cloud_rung_needs_budget(self):
+        s = dataclasses.replace(PAID_OK, paid_budget_usd=0.0)
+        v = Guard(s).check_rung(cloud_pool(), "r0")
+        self.assertFalse(v.ok)
+        self.assertIn("paid budget is 0", v.reason)
+
+    def test_cloud_rung_needs_approval(self):
+        s = dataclasses.replace(PAID_OK, approved_paid_models=frozenset())
+        self.assertFalse(Guard(s).check_rung(cloud_pool(), "r0").ok)
+
+    def test_cloud_rung_allowed_when_enabled_approved_budgeted(self):
+        self.assertTrue(Guard(PAID_OK).check_rung(cloud_pool(), "r0").ok)
+
+
+class ActionTests(unittest.TestCase):
+    def setUp(self):
+        self.g = Guard(Settings())
+
+    def test_wave_model_must_be_a_rung_of_an_allowed_pool(self):
+        pools = [LOCAL]
+        self.assertTrue(self.g.check_action(CodeWave("qwen3-coder", ("b1",)), pools, {}).ok)
+        v = self.g.check_action(CodeWave("gpt-x", ("b1",)), pools, {})
+        self.assertFalse(v.ok)
+        self.assertIn("not in an allowed pool", v.reason)
+        self.assertFalse(self.g.check_action(Swap("gpt-x"), pools, {}).ok)
+        self.assertTrue(self.g.check_action(Swap("qwen36-35b"), pools, {}).ok)
+
+    def test_cloud_pool_does_not_allow_its_models_in_zero_cloud(self):
+        self.assertFalse(self.g.check_action(Swap("gpt-x"), [LOCAL, cloud_pool()], {}).ok)
+        self.assertTrue(Guard(PAID_OK).check_action(Swap("gpt-x"), [LOCAL, cloud_pool()], {}).ok)
+
+    def test_invalid_pool_allows_nothing(self):
+        bad = dataclasses.replace(LOCAL, rungs=LOCAL.rungs + (LOCAL.rungs[0],))
+        self.assertFalse(self.g.check_action(Swap("qwen3-coder"), [bad], {}).ok)
+
+    def test_wave_size_capped(self):
+        beads = ("b1", "b2", "b3")
+        v = self.g.check_action(CodeWave("qwen3-coder", beads), [LOCAL], {"qwen3-coder": 2})
+        self.assertFalse(v.ok)
+        self.assertIn("over limit", v.reason)
+        self.assertTrue(self.g.check_action(CodeWave("qwen3-coder", beads), [LOCAL],
+                                            {"qwen3-coder": 3}).ok)
+        many = tuple("b%d" % i for i in range(MAX_PARALLEL + 1))
+        v = self.g.check_action(CodeWave("qwen3-coder", many), [LOCAL], {"qwen3-coder": 99})
+        self.assertFalse(v.ok)
+        self.assertIn("over limit", v.reason)
+        self.assertFalse(self.g.check_action(CodeWave("qwen3-coder", many), [LOCAL], {}).ok)
+        self.assertTrue(self.g.check_action(CodeWave("qwen3-coder", many[:MAX_PARALLEL]),
+                                            [LOCAL], {}).ok)
+
+    def test_empty_wave_and_unknown_action_refused(self):
+        self.assertFalse(self.g.check_action(CodeWave("qwen3-coder", ()), [LOCAL], {}).ok)
+        self.assertFalse(self.g.check_action("rm -rf", [LOCAL], {}).ok)
+        self.assertFalse(self.g.check_action(CodeWave("qwen3-coder", ("b",)), [LOCAL],
+                                             {"qwen3-coder": "9"}).ok)
+
+    def test_review_wave_and_idle_always_allowed(self):
+        self.assertTrue(self.g.check_action(ReviewWave(("b1", "b2")), [], {}).ok)
+        self.assertTrue(self.g.check_action(Idle("nothing ready"), [], {}).ok)
+
+
+class PoolUpdateTests(unittest.TestCase):
+    def test_pool_update_rules(self):
+        g = Guard(Settings())
+        bad = dataclasses.replace(LOCAL, rungs=())
+        self.assertFalse(g.check_pool_update(LOCAL, bad).ok)
+        v = g.check_pool_update(LOCAL, dataclasses.replace(LOCAL, cloud=True))
+        self.assertFalse(v.ok)
+        self.assertIn("cloud flag", v.reason)
+        self.assertFalse(g.check_pool_update(None, cloud_pool()).ok)
+        # a new unapproved rung in an existing cloud pool
+        gp = Guard(PAID_OK)
+        old = cloud_pool()
+        new = cloud_pool(("gpt-x", "gpt-y"))
+        v = gp.check_pool_update(old, new)
+        self.assertFalse(v.ok)
+        self.assertIn("not approved", v.reason)
+        self.assertTrue(gp.check_pool_update(old, old).ok)
+        # a local reorder-free re-cost
+        recost = dataclasses.replace(LOCAL, rungs=tuple(
+            dataclasses.replace(r, cost=r.cost + 1) for r in LOCAL.rungs))
+        self.assertTrue(g.check_pool_update(LOCAL, recost).ok)
+        self.assertTrue(g.check_pool_update(None, LOCAL).ok)
+        # a reorder that breaks the ladder is invalid
+        rev = dataclasses.replace(LOCAL, rungs=tuple(reversed(LOCAL.rungs)))
+        self.assertFalse(g.check_pool_update(LOCAL, rev).ok)
+
+
+class BestAllowedTests(unittest.TestCase):
+    def test_best_allowed(self):
+        g = Guard(Settings())
+        yes = lambda r: True  # noqa: E731
+        self.assertEqual(g.best_allowed(LOCAL, 3, yes).id, "general")
+        self.assertEqual(g.best_allowed(LOCAL, 3, lambda r: r.id != "general").id, "deep")
+        self.assertEqual(g.best_allowed(LOCAL, 6, yes).id, "deep")
+        self.assertEqual(g.best_allowed(LOCAL, 6, lambda r: r.id != "deep").id, "general")
+        self.assertIsNone(g.best_allowed(LOCAL, 1, lambda r: False))
+
+    def test_best_allowed_skips_disallowed_pools(self):
+        self.assertIsNone(Guard(Settings()).best_allowed(cloud_pool(), 1, lambda r: True))
+        self.assertEqual(Guard(PAID_OK).best_allowed(cloud_pool(), 1, lambda r: True).id, "r0")
+
+
+class LogTests(unittest.TestCase):
+    def test_refusals_are_logged(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "sub" / "guard.jsonl"
+            g = Guard(Settings(), log_path=log)
+            self.assertTrue(g.check_rung(LOCAL, "coder").ok)
+            self.assertTrue(g.check_action(Idle("x"), [LOCAL], {}).ok)
+            self.assertTrue(g.check_pool_update(None, LOCAL).ok)
+            self.assertFalse(log.exists())
+            g.check_rung(LOCAL, "nope")
+            g.check_action(Swap("gpt-x"), [LOCAL], {})
+            g.check_pool_update(LOCAL, dataclasses.replace(LOCAL, cloud=True))
+            lines = [json.loads(x) for x in log.read_text().splitlines()]
+            self.assertEqual([x["check"] for x in lines], ["rung", "action", "pool_update"])
+            for x in lines:
+                self.assertEqual(set(x), {"at", "check", "reason", "detail"})
+                self.assertIsInstance(x["detail"], dict)
+            self.assertEqual(lines[1]["detail"], {"action": "Swap", "model": "gpt-x"})
+
+    def test_verdict_is_frozen(self):
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            Verdict(True, "ok").ok = False
+
+
+if __name__ == "__main__":
+    unittest.main()
