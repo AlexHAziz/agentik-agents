@@ -32,7 +32,7 @@ def outcome(bead="b1", finished="2026-12-06T10:00:00Z", attempts=None, cost=1.0)
     return R.OutcomeRecord(
         bead_id=bead, plan_digest="abc123", pool="local", task_class="code", difficulty=2,
         assessor="fallback", inputs={"files": 3, "paths": ["a.py", "b.py"]},
-        attempts=tuple(attempts), climb_decisions=("stay",), total_cost=cost,
+        attempts=tuple(attempts), climb_choices=("stay",), total_cost=cost,
         label="at_most", passing_rung="coder", finished_at=finished)
 
 

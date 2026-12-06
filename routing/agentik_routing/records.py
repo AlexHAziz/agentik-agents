@@ -37,7 +37,7 @@ class OutcomeRecord:
     assessor: str
     inputs: Mapping[str, Any]
     attempts: Tuple[AttemptRecord, ...]
-    climb_decisions: Tuple[str, ...]
+    climb_choices: Tuple[str, ...]
     total_cost: float
     label: str
     passing_rung: Optional[str]
@@ -76,7 +76,7 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS routing_outcomes (
     bead_id TEXT PRIMARY KEY, plan_digest TEXT NOT NULL, pool TEXT NOT NULL,
     task_class TEXT NOT NULL, difficulty INTEGER NOT NULL, assessor TEXT NOT NULL,
-    inputs TEXT NOT NULL, attempts TEXT NOT NULL, climb_decisions TEXT NOT NULL,
+    inputs TEXT NOT NULL, attempts TEXT NOT NULL, climb_choices TEXT NOT NULL,
     total_cost REAL NOT NULL, label TEXT NOT NULL, passing_rung TEXT,
     finished_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS routing_waves (
@@ -97,7 +97,7 @@ def write_outcome(db: Path, rec: OutcomeRecord) -> None:
     attempts = [[a.rung_id, a.result, a.wall_seconds, a.wave_id, a.tokens_in, a.tokens_out]
                 for a in rec.attempts]
     row = (rec.bead_id, rec.plan_digest, rec.pool, rec.task_class, rec.difficulty, rec.assessor,
-           json.dumps(dict(rec.inputs)), json.dumps(attempts), json.dumps(list(rec.climb_decisions)),
+           json.dumps(dict(rec.inputs)), json.dumps(attempts), json.dumps(list(rec.climb_choices)),
            rec.total_cost, rec.label, rec.passing_rung, rec.finished_at)
     with closing(_connect(db)) as con, con:
         con.execute("INSERT OR REPLACE INTO routing_outcomes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
