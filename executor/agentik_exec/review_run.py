@@ -12,7 +12,7 @@ import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from agentik_routing.menu import MenuEntry
 from agentik_routing.protocol import ROLES, SEVERITIES, BeadWork, Finding, ReviewVerdict
@@ -155,12 +155,13 @@ def _unreachable(exc: BaseException, broker: Optional[BrokerAccess]) -> str:
     return "%s: %s" % (UNREACHABLE, _redact(why, broker))
 
 
-def review(bead: BeadWork, entry: MenuEntry, broker: Optional[BrokerAccess]) -> List[ReviewVerdict]:
-    if bead.review is None:
-        return []
-    roles = [r for r in bead.review.roles if r in ROLES]
+def read_inputs(bead: BeadWork, entry: MenuEntry, broker: Optional[BrokerAccess]
+                ) -> Tuple[List[str], str, Optional[str]]:
+    """(roles, user message, problem): the roles to review and the fenced user text, or a
+    problem string when base_sha, the commit or the diff is unusable."""
+    roles = [r for r in bead.review.roles if r in ROLES] if bead.review is not None else []
     base_sha = bead.context.get("base_sha")
-    commit = bead.review.commit
+    commit = bead.review.commit if bead.review is not None else None
     problem = None
     if not isinstance(base_sha, str) or not _SHA.fullmatch(base_sha):
         problem = "base_sha must be 40 lowercase hex characters"
@@ -172,23 +173,49 @@ def review(bead: BeadWork, entry: MenuEntry, broker: Optional[BrokerAccess]) -> 
             user = _user_message(bead, base_sha, commit)
         except Exception as exc:  # unknown commit, unreadable worktree
             problem = "cannot read the diff (%s)" % _redact(str(exc), broker)
+    return roles, user, problem
+
+
+def bad_input(bead: BeadWork, roles: List[str], entry: MenuEntry, problem: str
+              ) -> List[ReviewVerdict]:
+    return [_fail(bead, r, entry, "%s: %s" % (BAD_INPUT, problem)) for r in roles]
+
+
+def role_system(role: str) -> str:
+    return (PROMPT_DIR / ("review_%s.md" % role)).read_text(encoding="utf-8")
+
+
+def judge(bead: BeadWork, role: str, entry: MenuEntry, ask: Callable[[], str],
+          broker: Optional[BrokerAccess] = None,
+          reraise: Tuple[type, ...] = ()) -> ReviewVerdict:
+    """One role's verdict from `ask()` (the raw model text): invalid output gets one retry,
+    then fails closed; an exception from `ask` fails closed as unreachable unless its type is
+    in `reraise`. Critical or important findings block even under a "pass" verdict."""
+    verdict: Optional[ReviewVerdict] = None
+    for _ in range(2):
+        try:
+            parsed = _parse(ask())
+        except reraise:
+            raise
+        except Exception as exc:  # network, HTTP and response-shape errors
+            verdict = _fail(bead, role, entry, _unreachable(exc, broker))
+            break
+        if parsed is not None:
+            blocking = any(f.severity in ("critical", "important") for f in parsed[1])
+            verdict = ReviewVerdict(bead.id, role, entry.model,
+                                    parsed[0] == "pass" and not blocking, tuple(parsed[1]))
+            break
+    return verdict or _fail(bead, role, entry, INVALID)
+
+
+def review(bead: BeadWork, entry: MenuEntry, broker: Optional[BrokerAccess]) -> List[ReviewVerdict]:
+    if bead.review is None:
+        return []
+    roles, user, problem = read_inputs(bead, entry, broker)
     if problem is not None:
-        return [_fail(bead, r, entry, "%s: %s" % (BAD_INPUT, problem)) for r in roles]
+        return bad_input(bead, roles, entry, problem)
     out: List[ReviewVerdict] = []
     for role in roles:
-        system = (PROMPT_DIR / ("review_%s.md" % role)).read_text(encoding="utf-8")
-        verdict: Optional[ReviewVerdict] = None
-        for _ in range(2):
-            try:
-                parsed = _parse(chat(entry, broker, system, user))
-            except Exception as exc:  # network, HTTP and response-shape errors
-                verdict = _fail(bead, role, entry, _unreachable(exc, broker))
-                break
-            if parsed is not None:
-                # Critical or important findings block even under a "pass" verdict (fail closed).
-                blocking = any(f.severity in ("critical", "important") for f in parsed[1])
-                verdict = ReviewVerdict(bead.id, role, entry.model,
-                                        parsed[0] == "pass" and not blocking, tuple(parsed[1]))
-                break
-        out.append(verdict or _fail(bead, role, entry, INVALID))
+        system = role_system(role)
+        out.append(judge(bead, role, entry, lambda: chat(entry, broker, system, user), broker))
     return out

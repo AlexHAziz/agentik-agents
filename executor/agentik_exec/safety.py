@@ -40,16 +40,18 @@ def git_child_env(extra: Iterable[str] = ()) -> Dict[str, str]:
     return scrub_secrets(os.environ, extra)
 
 
-def agent_env(home: Path, attempt_dir: Path, config: Dict[str, object],
+def agent_env(home: Path, attempt_dir: Path, config: Optional[Dict[str, object]] = None,
               extra: Iterable[str] = ()) -> Dict[str, str]:
-    """Scrubbed environment for OpenCode: isolation flags, inline config, owned XDG dirs
-    (config shared under `home`, data/cache/state the attempt's own under `attempt_dir`), no
-    inherited OPENCODE_*/CODEX_* settings, no SSH."""
+    """Scrubbed environment for a coding agent: owned XDG dirs (config shared under `home`,
+    data/cache/state the attempt's own under `attempt_dir`), no inherited OPENCODE_*/CODEX_*
+    settings, no SSH. With a `config` it is OpenCode's: the isolation flags and the inline
+    config are added. Without one (Codex) neither is set; the caller adds CODEX_HOME."""
     env = {k: v for k, v in scrub_secrets(os.environ, extra).items()
            if not k.startswith(("OPENCODE_", "CODEX_")) and k not in SSH_VARS}
-    env.update(OPENCODE_ENV)
     env["GIT_SSH_COMMAND"] = "false"
-    env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
+    if config is not None:
+        env.update(OPENCODE_ENV)
+        env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
     for name in XDG_DIRS:
         d = (Path(home) if name == "config" else Path(attempt_dir)) / name
         d.mkdir(parents=True, exist_ok=True)

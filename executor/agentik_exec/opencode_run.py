@@ -24,7 +24,7 @@ import subprocess
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from agentik_routing.menu import MenuEntry
 from agentik_routing.protocol import BeadWork
@@ -144,33 +144,40 @@ def resume_runs() -> None:
     _stopping.clear()
 
 
+def run_group(argv: List[str], cwd: Path, env: Dict[str, str], out: Any, label: str,
+              timeout: float, err: Any = subprocess.STDOUT) -> bool:
+    """Run argv in its own process group, stdout (and by default stderr) to the open binary
+    file `out`; True when it exits 0 in time. The group is always killed afterwards, also when
+    SystemExit or KeyboardInterrupt unwinds us, or stop_runs() is called from another thread
+    (then SystemExit is raised here too). Shared by the OpenCode and Codex adapters."""
+    with _live_lock:
+        if _stopping.is_set():
+            raise SystemExit("executor stopping")
+        proc = subprocess.Popen(argv, cwd=str(cwd), env=env, stdout=out, stderr=err,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+        _live.add(proc)
+    try:
+        try:
+            ok = proc.wait(timeout=timeout) == 0
+        except subprocess.TimeoutExpired:
+            out.write(("\n[agentik] %s timed out\n" % label).encode("utf-8"))
+            out.flush()
+            ok = False
+    finally:
+        _kill_group(proc)  # no backgrounded child may keep writing
+        proc.wait()
+        with _live_lock:
+            _live.discard(proc)
+    if _stopping.is_set():  # killed by stop_runs(): unwind, do not fail the run
+        raise SystemExit("executor stopping")
+    return ok
+
+
 def _run_opencode(opencode: str, model_id: str, prompt: str, cwd: Path, env: Dict[str, str],
                   log_path: Path) -> bool:
-    """Run OpenCode in its own process group; the group is always killed afterwards, also when
-    SystemExit or KeyboardInterrupt unwinds us, or stop_runs() is called from another thread
-    (then SystemExit is raised here too)."""
     with open(str(log_path), "ab") as log:
-        with _live_lock:
-            if _stopping.is_set():
-                raise SystemExit("executor stopping")
-            proc = subprocess.Popen([opencode, "run", "--model", model_id, "--", prompt],
-                                    cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, start_new_session=True)
-            _live.add(proc)
-        try:
-            try:
-                ok = proc.wait(timeout=OPENCODE_TIMEOUT) == 0
-            except subprocess.TimeoutExpired:
-                log.write(b"\n[agentik] opencode timed out\n")
-                ok = False
-        finally:
-            _kill_group(proc)  # no backgrounded child may keep writing
-            proc.wait()
-            with _live_lock:
-                _live.discard(proc)
-        if _stopping.is_set():  # killed by stop_runs(): unwind, do not fail the run
-            raise SystemExit("executor stopping")
-        return ok
+        return run_group([opencode, "run", "--model", model_id, "--", prompt], cwd, env, log,
+                         "opencode", OPENCODE_TIMEOUT)
 
 
 def fold_and_commit(wt: Path, branch: str, base_sha: str, allowed: List[str],
@@ -202,15 +209,21 @@ def _redact(path: Path, secret: str) -> None:
         pass
 
 
-def run_coder(cfg: ExecConfig, bead: BeadWork, entry: MenuEntry,
-              broker: Optional[BrokerAccess]) -> CodeResult:
+def run_coding(cfg: ExecConfig, bead: BeadWork, home_name: str,
+               launch: Callable[[Path, Path, Path, Path], Optional[str]],
+               secret: Optional[str] = None, passthrough: Tuple[type, ...] = ()) -> CodeResult:
+    """The runtime-independent coding session: validate the context, snapshot the git config,
+    call `launch(wt, home, attempt_dir, log_path)` (it runs the agent and returns None, or the
+    reason the run failed), check for tampering, then fold and commit. Exceptions listed in
+    `passthrough` propagate (after cleanup); `secret` is redacted from the log on every path;
+    the attempt's home is deleted on every path."""
     wt = Path(bead.worktree.path)
     branch = bead.worktree.branch
     stem = "%s-%d" % (bead.id, bead.attempt)
     log_dir = Path(cfg.log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / (stem + ".log")
-    home = Path(cfg.log_dir).parent / "opencode-home"
+    home = Path(cfg.log_dir).parent / home_name
     attempt_dir = home / stem
     log_path.write_text("", encoding="utf-8")
 
@@ -233,16 +246,14 @@ def run_coder(cfg: ExecConfig, bead: BeadWork, entry: MenuEntry,
 
     guard = None  # type: Optional[ConfigGuard]
     try:
-        config = build_config(entry, broker)
         guard = ConfigGuard(wt)
-        env = agent_env(home, attempt_dir, config)
-        ran = _run_opencode(cfg.opencode, config["model"], build_prompt(bead), wt, env, log_path)
+        failure = launch(wt, home, attempt_dir, log_path)
         tampered = guard.changed()
         if tampered:
             # Restore nothing and run no more git here: a planted config would run in it.
             return done(TAMPERED, ", ".join(tampered))
-        if not ran:
-            return done("run_failed", "opencode failed or timed out")
+        if failure is not None:
+            return done("run_failed", failure)
         outcome, commit, changed, reason = fold_and_commit(
             wt, branch, base_sha, files,
             "agentik: %s (attempt %d)" % (bead.id, bead.attempt))
@@ -252,7 +263,7 @@ def run_coder(cfg: ExecConfig, bead: BeadWork, entry: MenuEntry,
             note("unexpected %s" % type(exc).__name__)
         except Exception:
             pass
-        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+        if isinstance(exc, (KeyboardInterrupt, SystemExit) + tuple(passthrough)):
             raise
         try:
             tampered = guard.changed() if guard is not None else []
@@ -261,6 +272,18 @@ def run_coder(cfg: ExecConfig, bead: BeadWork, entry: MenuEntry,
         return CodeResult(TAMPERED if tampered else "run_failed", None, (), log_path,
                           "unexpected %s" % type(exc).__name__)
     finally:
-        if broker is not None:  # every exit, including a stop: the agent may have echoed it
-            _redact(log_path, broker.token)
+        if secret:  # every exit, including a stop: the agent may have echoed it
+            _redact(log_path, secret)
         shutil.rmtree(str(attempt_dir), ignore_errors=True)
+
+
+def run_coder(cfg: ExecConfig, bead: BeadWork, entry: MenuEntry,
+              broker: Optional[BrokerAccess]) -> CodeResult:
+    def launch(wt: Path, home: Path, attempt_dir: Path, log_path: Path) -> Optional[str]:
+        config = build_config(entry, broker)
+        env = agent_env(home, attempt_dir, config)
+        ran = _run_opencode(cfg.opencode, config["model"], build_prompt(bead), wt, env, log_path)
+        return None if ran else "opencode failed or timed out"
+
+    return run_coding(cfg, bead, "opencode-home", launch,
+                      secret=broker.token if broker is not None else None)
