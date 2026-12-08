@@ -153,6 +153,16 @@ class ReviewTests(ReviewBase):
         self.assertEqual(len(self.server.requests), 2)
         event_to_line(v)
 
+    def test_pass_with_blocking_findings_does_not_pass(self):
+        bead = self.review_bead()
+        for sev, ok in (("critical", False), ("important", False), ("minor", True)):
+            self.server.reply('{"verdict":"pass","findings":[{"severity":"%s","file":"a.py",'
+                              '"line":1,"message":"m"}]}' % sev)
+            v = review(bead, QWEN(self.server), None)[0]
+            self.assertEqual(v.passed, ok, sev)
+            self.assertEqual(len(v.findings), 1)
+            event_to_line(v)
+
     def test_retry_recovers(self):
         self.server.queue(["garbage", PASS])
         v = review(self.review_bead(), QWEN(self.server), None)[0]

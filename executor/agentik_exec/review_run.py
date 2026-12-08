@@ -185,8 +185,10 @@ def review(bead: BeadWork, entry: MenuEntry, broker: Optional[BrokerAccess]) -> 
                 verdict = _fail(bead, role, entry, _unreachable(exc, broker))
                 break
             if parsed is not None:
-                verdict = ReviewVerdict(bead.id, role, entry.model, parsed[0] == "pass",
-                                        tuple(parsed[1]))
+                # Critical or important findings block even under a "pass" verdict (fail closed).
+                blocking = any(f.severity in ("critical", "important") for f in parsed[1])
+                verdict = ReviewVerdict(bead.id, role, entry.model,
+                                        parsed[0] == "pass" and not blocking, tuple(parsed[1]))
                 break
         out.append(verdict or _fail(bead, role, entry, INVALID))
     return out
