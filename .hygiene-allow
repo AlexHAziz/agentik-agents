@@ -98,5 +98,3 @@ tests/test_al9b_implement.py: home
 records: out
 # The commit identity constant spells the factory's email address, a local-only one.
 executor/agentik_exec/safety.py: email,lan
-# The design reviewer prompt is a byte-for-byte copy of the AI2O factory's (licence header kept); its wording names the ledger term.
-executor/agentik_exec/prompts/review_design.md: sibling
