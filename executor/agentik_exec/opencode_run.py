@@ -263,12 +263,16 @@ def run_coding(cfg: ExecConfig, bead: BeadWork, home_name: str,
             note("unexpected %s" % type(exc).__name__)
         except Exception:
             pass
-        if isinstance(exc, (KeyboardInterrupt, SystemExit) + tuple(passthrough)):
+        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
         try:
             tampered = guard.changed() if guard is not None else []
         except Exception:
             tampered = []
+        # A passthrough exception (e.g. CodexLimit) follows a finished untrusted run: report
+        # tampering first, so no later git command runs in a tampered checkout.
+        if isinstance(exc, tuple(passthrough)) and not tampered:
+            raise
         return CodeResult(TAMPERED if tampered else "run_failed", None, (), log_path,
                           "unexpected %s" % type(exc).__name__)
     finally:

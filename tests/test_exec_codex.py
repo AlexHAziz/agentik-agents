@@ -190,6 +190,14 @@ class RunCodexTests(CodexBase):
         r = run_codex(self.cfg, self.bead(files=["a.py"]), CODEX)
         self.assertEqual(r.outcome, "git_config_tampered")
 
+    def test_tamper_wins_over_usage_limit(self):
+        self.plan(error="You've hit your usage limit.")
+        orig = ConfigGuard.changed
+        ConfigGuard.changed = lambda self: ["fake-config"]
+        self.addCleanup(setattr, ConfigGuard, "changed", orig)
+        r = run_codex(self.cfg, self.bead(files=["a.py"]), CODEX)
+        self.assertEqual(r.outcome, "git_config_tampered")
+
     def test_timeout_kills_and_fails(self):
         self.plan(sleep=30)
         old = codex_run.CODEX_TIMEOUT
