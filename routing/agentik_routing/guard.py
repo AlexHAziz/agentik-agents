@@ -9,7 +9,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, FrozenSet, Mapping, Optional, Sequence
 
 from .pools import Pool, Rung, validate_pool
 from .settings import Settings
@@ -30,9 +30,13 @@ _OK = Verdict(True, "ok")
 
 
 class Guard:
-    def __init__(self, settings: Settings, log_path: Optional[Path] = None):
+    def __init__(self, settings: Settings, log_path: Optional[Path] = None,
+                 paused: FrozenSet[str] = frozenset()):
+        if type(paused) is not frozenset or any(type(m) is not str for m in paused):
+            raise TypeError("paused must be a frozenset of model names")
         self.settings = settings
         self.log_path = Path(log_path) if log_path is not None else None
+        self.paused = paused
 
     # -- refusals -------------------------------------------------------------------------
     def _refuse(self, check: str, reason: str, detail: Dict[str, Any]) -> Verdict:
@@ -77,6 +81,10 @@ class Guard:
         rung = next((r for r in pool.rungs if r.id == rung_id), None)
         if rung is None:
             return "unknown rung %r in pool %r" % (rung_id, pool.name)
+        if rung.model in s.disabled_models:
+            return "model %r is disabled in settings" % (rung.model,)
+        if rung.model in self.paused:
+            return "model %r is paused" % (rung.model,)
         if pool.cloud:
             if rung.model not in s.approved_paid_models:
                 return "model %r is not approved in settings" % (rung.model,)
@@ -185,6 +193,13 @@ class Guard:
                 problems = validate_pool(new, self.settings)
                 if problems:
                     reason = "pool %r is invalid: %s" % (new.name, "; ".join(problems))
+                elif new.cloud:
+                    # An update may keep a rung the user has not approved, but never add one.
+                    held = {r.model for r in old.rungs} if old is not None else set()
+                    added = [r.model for r in new.rungs if r.model not in held
+                             and r.model not in self.settings.approved_paid_models]
+                    if added:
+                        reason = "model %r is not approved in settings" % (added[0],)
             name = new.name if isinstance(new.name, str) else "?"
         except Exception as e:
             reason, name = "pool update could not be checked: %s" % type(e).__name__, "?"
