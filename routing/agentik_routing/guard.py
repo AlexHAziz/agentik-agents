@@ -102,6 +102,13 @@ class Guard:
             return _OK
         return self._refuse("rung", reason, _json_safe(detail))
 
+    def allows_rung(self, pool: Pool, rung_id: str) -> bool:
+        """check_rung without the refusal log, for callers that filter a whole pool."""
+        try:
+            return self._rung_reason(pool, rung_id) is None
+        except Exception:
+            return False
+
     def _allowed_rungs(self, pool: Pool) -> Sequence[Rung]:
         return tuple(r for r in pool.rungs if self._rung_reason(pool, r.id) is None)
 
