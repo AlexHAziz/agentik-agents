@@ -508,6 +508,29 @@ class RunTests(unittest.TestCase):
                                     passthrough=(Boom,))
         self.assertEqual(r.outcome, "git_config_tampered")
 
+    # -- the prompt is one argv element: capped in UTF-8 bytes -------------------------------
+    def multibyte_findings(self):
+        return [{"severity": "minor", "file": "a", "line": 1, "message": "\u00fc" * 2000}
+                for _ in range(60)]
+
+    def test_multibyte_prompt_fits_one_argv_element(self):
+        self.plan(edits={"a": "x"})
+        r = run_coder(self.cfg, self.bead(files=["a"], findings=self.multibyte_findings()),
+                      QWEN_CODER, None)
+        self.assertEqual(r.outcome, "ok", r.reason)
+        prompt = json.loads(self.record.read_text())["argv"][5]
+        self.assertLessEqual(len(prompt.encode("utf-8")), opencode_run.MAX_PROMPT_BYTES)
+        self.assertTrue(prompt.endswith("[findings truncated]"))
+
+    def test_prompt_cap_counts_bytes_and_cuts_on_a_character_boundary(self):
+        bead = self.bead(files=["a"], findings=self.multibyte_findings())
+        prompt = build_prompt(bead)
+        self.assertLessEqual(len(prompt.encode("utf-8")), 100000)
+        self.assertGreater(len(prompt.encode("utf-8")), 99000)
+        self.assertIn("Allowed files (edit only these): a", prompt)
+        huge = dataclasses.replace(bead, task="\u20ac" * 60000, context={"files": ["a"]})
+        self.assertLessEqual(len(build_prompt(huge).encode("utf-8")), 100000)
+
 
 if __name__ == "__main__":
     unittest.main()

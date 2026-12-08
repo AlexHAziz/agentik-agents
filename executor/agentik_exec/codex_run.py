@@ -25,11 +25,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from agentik_routing.menu import MenuEntry
-from agentik_routing.protocol import BeadWork, ReviewVerdict
+from agentik_routing.protocol import ROLES, BeadWork, ReviewVerdict
 
 from . import review_run
 from .config import ExecConfig
-from .opencode_run import CodeResult, build_prompt, run_coding, run_group
+from .opencode_run import (MAX_PROMPT_BYTES, CodeResult, build_prompt, cap_bytes, nbytes,
+                          run_coding, run_group)
 from .safety import agent_env
 
 CODEX_TIMEOUT = 3600
@@ -132,7 +133,12 @@ def run_codex(cfg: ExecConfig, bead: BeadWork, entry: MenuEntry) -> CodeResult:
 def review_codex(cfg: ExecConfig, bead: BeadWork, entry: MenuEntry) -> List[ReviewVerdict]:
     if bead.review is None:
         return []
-    roles, user, problem = review_run.read_inputs(bead, entry, None)
+    # The prompt is one argv element: system prompt + user text in MAX_PROMPT_BYTES, the diff
+    # cut to make room.
+    wanted = [r for r in bead.review.roles if r in ROLES]
+    system_max = max([nbytes(review_run.role_system(r)) for r in wanted] or [0])
+    roles, user, problem = review_run.read_inputs(bead, entry, None,
+                                                  MAX_PROMPT_BYTES - system_max - 2)
     if problem is None and not _home_ok(cfg):
         problem = NO_HOME
     if problem is not None:
@@ -142,7 +148,7 @@ def review_codex(cfg: ExecConfig, bead: BeadWork, entry: MenuEntry) -> List[Revi
     try:
         out = []  # type: List[ReviewVerdict]
         for role in roles:
-            prompt = review_run.role_system(role) + "\n\n" + user
+            prompt = cap_bytes(review_run.role_system(role) + "\n\n" + user, MAX_PROMPT_BYTES)
 
             def ask() -> str:
                 events_path = tmp / "events.jsonl"

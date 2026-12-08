@@ -36,7 +36,9 @@ from .safety import (GIT_IDENT, GIT_SAFE, TAMPERED, ConfigGuard, agent_env,  # n
                      git_child_env)
 
 OPENCODE_TIMEOUT = 3600
-MAX_PROMPT_CHARS = 100000
+# The prompt is one argv element and Linux caps one at MAX_ARG_STRLEN (131072 bytes), so the
+# cap counts UTF-8 bytes: 100000 characters of multibyte text would not fit.
+MAX_PROMPT_BYTES = 100000
 NO_GIT_LINE = "Do not commit, push or change branches; the executor commits for you."
 _SHA = re.compile(r"[0-9a-f]{40}")
 LOCAL_CONTEXT = 32768
@@ -98,7 +100,24 @@ def build_config(entry: MenuEntry, broker: Optional[BrokerAccess]) -> Dict[str, 
     }
 
 
+def nbytes(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def cap_bytes(text: str, limit: int, marker: str = "") -> str:
+    """text in at most `limit` UTF-8 bytes: unchanged if it fits, else cut on a character
+    boundary and ending with `marker`."""
+    data = text.encode("utf-8")
+    if len(data) <= limit:
+        return text
+    room = max(limit - nbytes(marker), 0)
+    out = data[:room].decode("utf-8", "ignore") + marker
+    return out.encode("utf-8")[:max(limit, 0)].decode("utf-8", "ignore")
+
+
 def build_prompt(bead: BeadWork) -> str:
+    """The coder's prompt, at most MAX_PROMPT_BYTES: the task, the allowed files, the check
+    commands and the no-git line first; review findings (fix beads) in the room left."""
     ctx = bead.context
     parts = [str(bead.task).strip(),
              "Allowed files (edit only these): " + ", ".join(ctx.get("files") or [])]
@@ -106,19 +125,15 @@ def build_prompt(bead: BeadWork) -> str:
     if run_cmds:
         parts.append("Run these commands to check your work:\n" + "\n".join(run_cmds))
     parts.append(NO_GIT_LINE)
-    base = "\n\n".join(parts)
+    base = cap_bytes("\n\n".join(parts), MAX_PROMPT_BYTES, "\n[prompt truncated]")
     findings = ctx.get("findings") or []
     if findings:
         lines = ["%d. [%s] %s: %s" % (i, f.get("severity", "?"), f.get("file", "?"),
                                        f.get("message", ""))
                  for i, f in enumerate(findings, 1)]
         section = "\n\nFindings from review to fix:\n" + "\n".join(lines)
-        room = MAX_PROMPT_CHARS - len(base)
-        marker = "\n[findings truncated]"
-        if len(section) > room:
-            section = section[:max(room - len(marker), 0)] + marker
-        base += section
-    return base[:MAX_PROMPT_CHARS]
+        base += cap_bytes(section, MAX_PROMPT_BYTES - nbytes(base), "\n[findings truncated]")
+    return cap_bytes(base, MAX_PROMPT_BYTES)
 
 
 def _git(cwd: Path, *args: str, check: bool = True) -> "subprocess.CompletedProcess[str]":

@@ -275,6 +275,20 @@ class ReviewCodexTests(CodexBase):
         self.assertFalse(vs[0].passed)
         self.assertIsNone(self.recorded())
 
+    def test_multibyte_diff_prompt_fits_one_argv_element(self):
+        self.plan(message=PASS)
+        b = self.review_bead()
+        (self.wt / "a.py").write_text("s = '%s'\n" % ("\u20ac" * 70000))
+        git(self.wt, "commit", "-q", "-am", "big")
+        b = dataclasses.replace(b, review=ReviewRef(git(self.wt, "rev-parse", "HEAD"),
+                                                    ("correctness",)))
+        vs = review_codex(self.cfg, b, CODEX)
+        self.assertTrue(vs[0].passed, vs[0].findings)
+        prompt = self.recorded()["argv"][-1]
+        self.assertLessEqual(len(prompt.encode("utf-8")), 100000)
+        self.assertIn("[diff truncated]", prompt)
+        self.assertTrue(prompt.rstrip().endswith("DIFF>>>"))
+
     def test_no_review_ref_returns_empty(self):
         self.assertEqual(review_codex(self.cfg, self.bead(files=["a.py"]), CODEX), [])
 
