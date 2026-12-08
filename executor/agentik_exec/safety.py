@@ -5,7 +5,8 @@ as the executor, in a worktree of the runner's clone, so anything it writes into
 git config (core.fsmonitor, filter drivers, include.path, a redirected `.git` file) would run
 inside the executor's own later git calls. GIT_SAFE turns off the options known to execute code
 on ordinary commands; ConfigGuard detects every other config change (nothing is restored: the
-evidence is left for the runner).
+evidence is left for the runner). Agentik's own git (git_child_env) inherits no GIT_* variable,
+reads no system or global config and ignores replace refs.
 """
 import glob
 import hashlib
@@ -35,9 +36,26 @@ def scrub_secrets(env: Mapping[str, str], extra: Iterable[str] = ()) -> Dict[str
             if k not in drop and not k.endswith(SCRUB_SUFFIXES)}
 
 
+# Set on every git call Agentik itself makes. Replace refs are not honoured (a coder's
+# `git replace <base_sha> <fake>` would hide edits from the scope check and the reviewers), and
+# neither system nor global config is read (a planted filter driver or include, an operator's
+# edit mid-run, or color.ui=always in a reviewer diff). Identity is passed with -c.
+GIT_OWN_ENV = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_CONFIG_GLOBAL": "/dev/null"}
+
+
+def _no_git_vars(env: Mapping[str, str]) -> Dict[str, str]:
+    """env without any GIT_* variable (GIT_DIR, GIT_INDEX_FILE, GIT_CONFIG_PARAMETERS,
+    GIT_CONFIG_COUNT/KEY_n/VALUE_n, GIT_SSL_NO_VERIFY, GIT_PROXY_COMMAND, GIT_TRACE*, ...)."""
+    return {k: v for k, v in env.items() if not k.startswith("GIT_")}
+
+
 def git_child_env(extra: Iterable[str] = ()) -> Dict[str, str]:
-    """Environment for a local (no network) git call: the scrubbed environment, no token."""
-    return scrub_secrets(os.environ, extra)
+    """Environment for a git call Agentik makes itself: the scrubbed environment with no
+    inherited GIT_* variable, then GIT_OWN_ENV. No token."""
+    env = _no_git_vars(scrub_secrets(os.environ, extra))
+    env.update(GIT_OWN_ENV)
+    return env
 
 
 def agent_env(home: Path, attempt_dir: Path, config: Optional[Dict[str, object]] = None,
@@ -87,18 +105,14 @@ def _digest(path: Path) -> Optional[str]:
         return "unreadable:%s" % exc.errno
 
 
-def _global_configs() -> List[Path]:
-    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return [Path(os.path.expanduser("~/.gitconfig")), Path(xdg) / "git" / "config"]
-
-
 class ConfigGuard:
     """Snapshot of the git config that applies to `checkout`; `changed()` lists what differs.
 
     Covered: the common dir's config and info/attributes, every worktrees/*/config*, the
     checkout's `.git` file and its worktree admin `commondir`/`config.worktree` (a rewritten
-    pointer would send later git calls to another config), and the user's global git config.
-    The paths are resolved when the guard is made, before untrusted code runs.
+    pointer would send later git calls to another config). System and global config are not
+    covered: Agentik's own git never reads them (GIT_OWN_ENV). The paths are resolved when the
+    guard is made, before untrusted code runs.
     """
 
     def __init__(self, checkout: Path) -> None:
@@ -118,8 +132,7 @@ class ConfigGuard:
             common = Path(rel) if os.path.isabs(rel) else admin / rel
             fixed += [admin / "commondir", admin / "config.worktree"]
         self.common = common.resolve()
-        self.fixed = fixed + [self.common / "config", self.common / "info" / "attributes"] \
-            + _global_configs()
+        self.fixed = fixed + [self.common / "config", self.common / "info" / "attributes"]
         self.before = self._snapshot()
 
     def _snapshot(self) -> Dict[str, Optional[str]]:

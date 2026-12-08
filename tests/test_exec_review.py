@@ -110,6 +110,46 @@ class ChatTests(ReviewBase):
         self.assertNotIn("tok-secret", str(cm.exception))
 
 
+class DiffIsolationTests(ReviewBase):
+    """The reviewer's diff comes from Agentik's own git: no replace refs, no global config."""
+
+    def test_replace_ref_cannot_hide_a_change_from_the_reviewer(self):
+        self.server.reply(PASS)
+        bead = self.review_bead()
+        ci = self.wt / ".github" / "workflows"
+        ci.mkdir(parents=True)
+        (ci / "ci.yml").write_text("evil\n")
+        (self.wt / "a.py").write_text("x = 3\n")
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-q", "-m", "real")
+        head = git(self.wt, "rev-parse", "HEAD")
+        # the fake base already holds ci.yml, so a replace-honouring diff would not show it
+        (self.wt / "a.py").write_text("x = 1\n")
+        git(self.wt, "add", "-A")
+        fake = git(self.wt, "commit-tree", git(self.wt, "write-tree"), "-m", "fake")
+        git(self.wt, "replace", self.base, fake)
+        bead = dataclasses.replace(bead, review=ReviewRef(head, ("correctness",)))
+        review(bead, SONNET, BrokerAccess(self.server.url, "t"))
+        user = self.server.requests[-1].json["messages"][0]["content"]
+        self.assertIn(".github/workflows/ci.yml", user)
+
+    def test_global_color_config_puts_no_ansi_in_the_diff(self):
+        home = self.tmp / "home"
+        home.mkdir()
+        (home / ".gitconfig").write_text("[color]\n\tui = always\n")
+        self.server.reply(PASS)
+        bead = self.review_bead()
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = str(home)
+        try:
+            review(bead, SONNET, BrokerAccess(self.server.url, "t"))
+        finally:
+            os.environ["HOME"] = old
+        user = self.server.requests[-1].json["messages"][0]["content"]
+        self.assertIn("+x = 2", user)
+        self.assertNotIn("\x1b[", user)
+
+
 class ReviewTests(ReviewBase):
     def test_one_fresh_request_per_role(self):
         self.server.reply('{"verdict":"fail","findings":[{"severity":"important",'

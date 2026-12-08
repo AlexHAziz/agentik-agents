@@ -4,8 +4,9 @@
 Plan keys (all optional): edits {path: text}, commit_messages [str], switch_branch str,
 git_config {key: value}, exit_code int, sleep seconds, spawn_sleep seconds (a backgrounded
 child that outlives the parent unless its group is killed; its pid goes to FAKE_OPENCODE_CHILD).
-print_env NAME echoes that env var to stdout first. argv, env, cwd and pid are recorded as JSON to
-FAKE_OPENCODE_RECORD.
+print_env NAME echoes that env var to stdout first. shell [str] runs each command with `sh -c` in
+the current directory last (a git identity is in its environment). argv, env, cwd and pid are
+recorded as JSON to FAKE_OPENCODE_RECORD.
 """
 import json
 import os
@@ -52,6 +53,11 @@ def main():
         git("commit", "-q", "--allow-empty", "-m", m)
     if plan.get("switch_branch"):
         git("checkout", "-q", "-b", plan["switch_branch"])
+    ident = dict(os.environ, GIT_AUTHOR_NAME="fake", GIT_AUTHOR_EMAIL="fake@invalid",
+                 GIT_COMMITTER_NAME="fake", GIT_COMMITTER_EMAIL="fake@invalid")
+    for cmd in plan.get("shell") or []:
+        subprocess.run(["sh", "-c", cmd], check=True, env=ident, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
     sys.exit(int(plan.get("exit_code", 0)))
 
 

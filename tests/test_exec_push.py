@@ -215,6 +215,9 @@ class PushTests(unittest.TestCase):
 
         os.environ["SSH_AUTH_SOCK"] = "/tmp/agent"
         os.environ["GITHUB_TOKEN"] = "other"
+        os.environ.update(GIT_SSL_NO_VERIFY="1", GIT_PROXY_COMMAND="/bin/x",
+                          GIT_CONFIG_PARAMETERS="'http.proxy'='http://127.0.0.1:1'",
+                          GIT_TRACE="1", GIT_DIR="/nowhere")
         push.subprocess.run = spy
         try:
             push_branch(self.link, self.bead, self.commit)
@@ -229,6 +232,10 @@ class PushTests(unittest.TestCase):
         self.assertEqual((env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"]), ("1", "/dev/null"))
         for k in ("SSH_AUTH_SOCK", "GITHUB_TOKEN", "SSH_ASKPASS"):
             self.assertNotIn(k, env)
+        # no inherited GIT_* variable: only the ones push sets itself
+        self.assertEqual(sorted(k for k in env if k.startswith("GIT_")),
+                         ["GIT_ASKPASS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM",
+                          "GIT_NO_REPLACE_OBJECTS", "GIT_SSH_COMMAND", "GIT_TERMINAL_PROMPT"])
         cmd = seen["cmd"]
         self.assertEqual(cmd[0], "git")
         self.assertIn("credential.helper=", cmd)

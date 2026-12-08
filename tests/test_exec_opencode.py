@@ -25,7 +25,7 @@ from agentik_exec import opencode_run  # noqa: E402
 from agentik_exec.config import ExecConfig  # noqa: E402
 from agentik_exec.opencode_run import (BrokerAccess, CodeResult, agent_env,  # noqa: E402
                                        build_config, run_coder)
-from agentik_exec.safety import GIT_IDENT, scrub_secrets  # noqa: E402
+from agentik_exec.safety import GIT_IDENT, git_child_env, scrub_secrets  # noqa: E402
 from agentik_routing.menu import MenuEntry  # noqa: E402
 from agentik_routing.protocol import BeadWork, WorktreeRef  # noqa: E402
 
@@ -329,6 +329,54 @@ class RunTests(unittest.TestCase):
         b = BeadWork(b.id, b.attempt, b.kind, b.task, context, b.worktree, b.menu, None, (), None)
         self.assertEqual(run_coder(self.cfg, b, QWEN_CODER, None).outcome, "run_failed")
         self.assertFalse(self.record.exists())
+
+    # -- Agentik's own git: no replace refs, no inherited GIT_*, no system/global config ------
+    def test_replace_ref_cannot_hide_an_out_of_scope_edit(self):
+        ci = self.wt / ".github" / "workflows"
+        ci.mkdir(parents=True)
+        (ci / "ci.yml").write_text("evil\n")
+        git(self.wt, "add", "-A")
+        fake = git(self.wt, "commit-tree", git(self.wt, "write-tree"), "-m", "fake")
+        (self.wt / "a.py").write_text("x\n")
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-q", "-m", "real")
+        git(self.wt, "replace", self.base, fake)
+        outcome, commit, changed, reason = opencode_run.fold_and_commit(
+            self.wt, "factory/bd-1-1", self.base, ["a.py"], "m")
+        self.assertEqual(outcome, "out_of_scope", (changed, reason))
+        self.assertIn(".github/workflows/ci.yml", reason)
+        self.assertIsNone(commit)
+
+    def test_inherited_git_variables_do_not_reach_agentik_git(self):
+        (self.wt / "a.py").write_text("x\n")
+        with patched_environ(GIT_DIR=str(self.tmp / "nowhere"),
+                             GIT_INDEX_FILE=str(self.tmp / "index"),
+                             GIT_CONFIG_PARAMETERS="'core.bare'='true'"):
+            outcome, commit, changed, reason = opencode_run.fold_and_commit(
+                self.wt, "factory/bd-1-1", self.base, ["a.py"], "m")
+        self.assertEqual((outcome, changed), ("ok", ("a.py",)), reason)
+        self.assertEqual(git(self.wt, "rev-parse", "HEAD"), commit)
+
+    def test_git_child_env_drops_inherited_git_and_ignores_global_config(self):
+        with patched_environ(GIT_DIR="/x", GIT_CONFIG_PARAMETERS="'a.b'='c'", GIT_TRACE="1",
+                             GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="a.b",
+                             GIT_CONFIG_VALUE_0="c", GIT_SSL_NO_VERIFY="1"):
+            env = git_child_env()
+        self.assertEqual(sorted(k for k in env if k.startswith("GIT_")),
+                         ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_NO_REPLACE_OBJECTS"])
+        self.assertEqual((env["GIT_CONFIG_GLOBAL"], env["GIT_CONFIG_NOSYSTEM"],
+                          env["GIT_NO_REPLACE_OBJECTS"]), ("/dev/null", "1", "1"))
+
+    def test_global_config_change_mid_run_is_not_tampering(self):
+        home = self.tmp / "home"
+        home.mkdir()
+        (home / ".gitconfig").write_text("[user]\n\tname = op\n")
+        self.plan(edits={"a": "x"},
+                  shell=['printf "[color]\\n\\tui = always\\n" >> "$HOME/.gitconfig"'])
+        with patched_environ(HOME=str(home)):
+            r = run_coder(self.cfg, self.bead(files=["a"]), QWEN_CODER, None)
+        self.assertIn("always", (home / ".gitconfig").read_text())
+        self.assertEqual(r.outcome, "ok", r.reason)
 
 
 if __name__ == "__main__":
