@@ -8,7 +8,9 @@ retry rather than exit, hence the hard timeout and the process-group kill.
 The agent's commits are not trusted: `fold_and_commit` soft-resets to the bead's base_sha,
 restages everything and diffs against base_sha, checks the scope, and commits once. A
 ConfigGuard snapshot is taken before OpenCode starts; if the clone's git config changed the run
-ends `git_config_tampered` and no further git command is run in the clone.
+ends `git_config_tampered` and no further git command is run in the clone. The clone's refs are
+snapshotted too: any ref outside refs/heads/factory/ and refs/remotes/ that the run created,
+moved or deleted ends it `left_branch`.
 
 This module never creates or removes the worktree and never pushes; on any non-ok outcome the
 worktree stays as it is for the runner to remove. The attempt's OpenCode home is deleted on
@@ -180,6 +182,30 @@ def _run_opencode(opencode: str, model_id: str, prompt: str, cwd: Path, env: Dic
                          "opencode", OPENCODE_TIMEOUT)
 
 
+# Refs the coder's run may create, move or delete: the bead branches and remote-tracking refs.
+FREE_REFS = ("refs/heads/factory/", "refs/remotes/")
+REASON_MAX = 300
+
+
+def ref_snapshot(wt: Path) -> Dict[str, str]:
+    """refname -> object name for every ref the checkout sees (Agentik's own git)."""
+    out = _git(wt, "for-each-ref", "--format=%(objectname) %(refname)").stdout
+    return {name: sha for sha, _, name in (line.partition(" ") for line in out.splitlines())
+            if name}
+
+
+def moved_refs(before: Dict[str, str], after: Dict[str, str]) -> List[str]:
+    """Refs outside FREE_REFS that were created, deleted or moved between the snapshots."""
+    return sorted(r for r in set(before) | set(after)
+                  if not r.startswith(FREE_REFS) and before.get(r) != after.get(r))
+
+
+def moved_reason(names: List[str]) -> str:
+    """The left_branch reason for moved refs: names only, at most REASON_MAX characters."""
+    text = "refs changed outside factory/*: " + ", ".join(names)
+    return text if len(text) <= REASON_MAX else text[:REASON_MAX - 3] + "..."
+
+
 def fold_and_commit(wt: Path, branch: str, base_sha: str, allowed: List[str],
                     message: str) -> Tuple[str, Optional[str], Tuple[str, ...], str]:
     """The untrusted-commit fold: returns (outcome, commit, changed, reason). Runs only after
@@ -246,13 +272,21 @@ def run_coding(cfg: ExecConfig, bead: BeadWork, home_name: str,
         return done("run_failed", "context.files must be a list of strings")
 
     guard = None  # type: Optional[ConfigGuard]
+    refs = None  # type: Optional[Dict[str, str]]
     try:
         guard = ConfigGuard(wt)
+        refs = ref_snapshot(wt)  # before untrusted code runs
         failure = launch(wt, home, attempt_dir, log_path)
         tampered = guard.changed()
         if tampered:
             # Restore nothing and run no more git here: a planted config would run in it.
             return done(TAMPERED, ", ".join(tampered))
+        # The repo is untouched apart from factory/* branches: any other ref the run created,
+        # moved or deleted (a scratch branch, a moved main, a deleted operator branch, a tag,
+        # a replace ref) fails the attempt, and nothing is committed or pushed.
+        moved = moved_refs(refs, ref_snapshot(wt))
+        if moved:
+            return done("left_branch", moved_reason(moved))
         if failure is not None:
             return done("run_failed", failure)
         outcome, commit, changed, reason = fold_and_commit(
@@ -271,9 +305,18 @@ def run_coding(cfg: ExecConfig, bead: BeadWork, home_name: str,
         except Exception:
             tampered = []
         # A passthrough exception (e.g. CodexLimit) follows a finished untrusted run: report
-        # tampering first, so no later git command runs in a tampered checkout.
+        # tampering first, so no later git command runs in a tampered checkout, then refs moved
+        # outside factory/* (an unreadable ref list counts as moved).
         if isinstance(exc, tuple(passthrough)) and not tampered:
-            raise
+            moved = []  # type: List[str]
+            if refs is not None:
+                try:
+                    moved = moved_refs(refs, ref_snapshot(wt))
+                except Exception:
+                    moved = ["(ref list unreadable)"]
+            if not moved:
+                raise
+            return done("left_branch", moved_reason(moved))
         return CodeResult(TAMPERED if tampered else "run_failed", None, (), log_path,
                           "unexpected %s" % type(exc).__name__)
     finally:

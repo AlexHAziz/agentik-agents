@@ -74,7 +74,8 @@ Example:
    - **code and fix:** `started`, load the model (`swapped` if it swapped), the coder
      (OpenCode, or Codex for a `codex` runtime), then the push and `done`. A coder outcome
      other than `ok` is `failed` (`attempt`), or `infra` for `git_config_tampered`; nothing is
-     pushed.
+     pushed. A coder that creates, moves or deletes any ref outside `refs/heads/factory/` and
+     `refs/remotes/` (a scratch branch, a moved `main`, a tag) ends `left_branch`.
    - **review:** load the model, one fresh reviewer per role, one `verdict` per role.
 4. Sends `batch_end` (`"<n> beads, <f> failed"`) and exits 0.
 

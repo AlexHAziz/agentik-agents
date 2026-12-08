@@ -378,6 +378,68 @@ class RunTests(unittest.TestCase):
         self.assertIn("always", (home / ".gitconfig").read_text())
         self.assertEqual(r.outcome, "ok", r.reason)
 
+    # -- refs outside factory/* -------------------------------------------------------------
+    def test_commit_on_scratch_branch_and_moved_operator_branch_is_left_branch(self):
+        clone = self.tmp / "clone"
+        git(clone, "branch", "main", self.base)
+        self.plan(edits={"a": "x"}, shell=[
+            "git checkout -q -b scratch && echo s > s && git add s && git commit -q -m s",
+            "git checkout -q factory/bd-1-1 && git update-ref refs/heads/main scratch"])
+        r = run_coder(self.cfg, self.bead(files=["a"]), QWEN_CODER, None)
+        self.assertEqual(r.outcome, "left_branch", r.reason)
+        self.assertIsNone(r.commit)
+        self.assertIn("refs/heads/main", r.reason)
+        self.assertIn("refs/heads/scratch", r.reason)
+        self.assertNotIn(self.base, r.reason)  # names only
+        self.assertLessEqual(len(r.reason), 300)
+        self.assertEqual(git(self.wt, "rev-list", "--count", self.base + "..HEAD"), "0")
+
+    def test_deleted_operator_branch_and_new_tag_are_left_branch(self):
+        clone = self.tmp / "clone"
+        git(clone, "branch", "wip", self.base)
+        self.plan(edits={"a": "x"}, shell=["git branch -D wip", "git tag v9"])
+        r = run_coder(self.cfg, self.bead(files=["a"]), QWEN_CODER, None)
+        self.assertEqual(r.outcome, "left_branch", r.reason)
+        self.assertIn("refs/heads/wip", r.reason)
+        self.assertIn("refs/tags/v9", r.reason)
+
+    def test_replace_ref_is_left_branch(self):
+        self.plan(edits={"a": "x"}, shell=[
+            "git replace %s $(git commit-tree $(git write-tree) -m fake)" % "HEAD"])
+        r = run_coder(self.cfg, self.bead(files=["a"]), QWEN_CODER, None)
+        self.assertEqual(r.outcome, "left_branch", r.reason)
+        self.assertIn("refs/replace/", r.reason)
+
+    def test_factory_and_remote_refs_may_change(self):
+        self.plan(edits={"a": "x"}, shell=[
+            "git branch factory/other", "git update-ref refs/remotes/origin/x HEAD"])
+        r = run_coder(self.cfg, self.bead(files=["a"]), QWEN_CODER, None)
+        self.assertEqual(r.outcome, "ok", r.reason)
+
+    def test_many_moved_refs_reason_is_capped(self):
+        self.plan(edits={"a": "x"}, shell=[
+            "for i in $(seq 1 60); do git branch operator-branch-$i; done"])
+        r = run_coder(self.cfg, self.bead(files=["a"]), QWEN_CODER, None)
+        self.assertEqual(r.outcome, "left_branch")
+        self.assertLessEqual(len(r.reason), 300)
+
+    def test_passthrough_exception_after_moved_refs_is_left_branch(self):
+        class Boom(Exception):
+            pass
+
+        def launch(move):
+            def go(wt, home, attempt_dir, log_path):
+                if move:
+                    git(wt, "branch", "rogue")
+                raise Boom("limit")
+            return go
+        b = self.bead(files=["a"])
+        with self.assertRaises(Boom):
+            opencode_run.run_coding(self.cfg, b, "x-home", launch(False), passthrough=(Boom,))
+        r = opencode_run.run_coding(self.cfg, b, "x-home", launch(True), passthrough=(Boom,))
+        self.assertEqual(r.outcome, "left_branch")
+        self.assertIn("refs/heads/rogue", r.reason)
+
 
 if __name__ == "__main__":
     unittest.main()
