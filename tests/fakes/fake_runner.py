@@ -3,6 +3,7 @@
     with FakeRunner({"budget": {...}}, refuse={"credentials": "no such bead"}) as fr:
         fr.path, fr.requests, fr.answers (live dict), fr.refuse (live dict), fr.stop()
 
+An answer value may be a callable, called per request, to give a live answer.
 `stall=True` reads the request and never answers.
 """
 import os
@@ -91,7 +92,8 @@ class FakeRunner:
             if name in self.refuse:
                 resp = Response(False, {}, self.refuse[name])
             elif name in self.answers:
-                resp = Response(True, self.answers[name], None)
+                ans = self.answers[name]
+                resp = Response(True, ans() if callable(ans) else ans, None)
             else:
                 resp = Response(False, {}, "fake runner has no answer for %s" % name)
             conn.sendall((response_to_line(resp) + "\n").encode("utf-8"))
