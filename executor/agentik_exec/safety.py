@@ -58,15 +58,24 @@ def git_child_env(extra: Iterable[str] = ()) -> Dict[str, str]:
     return env
 
 
+# The coder's own git: no SSH, and no credential helper at all (the empty value set on the
+# command-line level clears every helper from system, global and URL-scoped config, such as
+# osxkeychain or `gh auth setup-git`), no prompt, an askpass that answers nothing. Inherited
+# GIT_* variables (GIT_CONFIG_PARAMETERS, GIT_CONFIG_KEY_n, ...) are dropped first.
+AGENT_GIT_ENV = {"GIT_SSH_COMMAND": "false", "GIT_CONFIG_COUNT": "1",
+                 "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "",
+                 "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "false"}
+
+
 def agent_env(home: Path, attempt_dir: Path, config: Optional[Dict[str, object]] = None,
               extra: Iterable[str] = ()) -> Dict[str, str]:
     """Scrubbed environment for a coding agent: owned XDG dirs (config shared under `home`,
-    data/cache/state the attempt's own under `attempt_dir`), no inherited OPENCODE_*/CODEX_*
-    settings, no SSH. With a `config` it is OpenCode's: the isolation flags and the inline
+    data/cache/state the attempt's own under `attempt_dir`), no inherited OPENCODE_*/CODEX_*/GIT_*
+    settings, no SSH and no git credential helper (AGENT_GIT_ENV). With a `config` it is OpenCode's: the isolation flags and the inline
     config are added. Without one (Codex) neither is set; the caller adds CODEX_HOME."""
-    env = {k: v for k, v in scrub_secrets(os.environ, extra).items()
+    env = {k: v for k, v in _no_git_vars(scrub_secrets(os.environ, extra)).items()
            if not k.startswith(("OPENCODE_", "CODEX_")) and k not in SSH_VARS}
-    env["GIT_SSH_COMMAND"] = "false"
+    env.update(AGENT_GIT_ENV)
     if config is not None:
         env.update(OPENCODE_ENV)
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)

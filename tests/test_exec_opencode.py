@@ -24,7 +24,7 @@ sys.path.insert(0, HERE)
 from agentik_exec import opencode_run  # noqa: E402
 from agentik_exec.config import ExecConfig  # noqa: E402
 from agentik_exec.opencode_run import (BrokerAccess, CodeResult, agent_env,  # noqa: E402
-                                       build_config, run_coder)
+                                       build_config, build_prompt, run_coder)
 from agentik_exec.safety import GIT_IDENT, git_child_env, scrub_secrets  # noqa: E402
 from agentik_routing.menu import MenuEntry  # noqa: E402
 from agentik_routing.protocol import BeadWork, WorktreeRef  # noqa: E402
@@ -104,6 +104,41 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(json.loads(env["OPENCODE_CONFIG_CONTENT"]), {"a": 1})
         self.assertEqual(env["OPENCODE_PURE"], "1")
         self.assertEqual(env["XDG_DATA_HOME"], str(self.tmp / "att" / "data"))
+
+    def test_agent_git_cannot_use_the_operators_credential_helpers(self):
+        home = self.tmp / "op-home"
+        home.mkdir()
+        (home / ".gitconfig").write_text(
+            '[credential]\n\thelper = "!f() { echo username=u; echo password=pw-global; }; f"\n'
+            '[credential "https://example.com"]\n'
+            '\thelper = "!f() { echo username=u; echo password=pw-url; }; f"\n')
+        query = "protocol=https\nhost=example.com\n\n"
+
+        def fill(env):
+            return subprocess.run(["git", "credential", "fill"], input=query, env=env,
+                                  capture_output=True, text=True, timeout=30).stdout
+        plain = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        plain["HOME"] = str(home)
+        self.assertIn("password=pw-", fill(plain))  # the helpers do answer without agent_env
+        with patched_environ(HOME=str(home), GIT_CONFIG_PARAMETERS=(
+                "'credential.helper'='!f() { echo password=pw-param; }; f'")):
+            env = agent_env(self.tmp / "home", self.tmp / "att", {"a": 1})
+        self.assertNotIn("password", fill(env))
+
+    def test_agent_env_git_settings(self):
+        with patched_environ(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1="credential.helper",
+                             GIT_CONFIG_VALUE_1="store", GIT_DIR="/x"):
+            env = agent_env(self.tmp / "home", self.tmp / "att")
+        self.assertEqual({k: v for k, v in env.items() if k.startswith("GIT_")},
+                         {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.helper",
+                          "GIT_CONFIG_VALUE_0": "", "GIT_TERMINAL_PROMPT": "0",
+                          "GIT_ASKPASS": "false", "GIT_SSH_COMMAND": "false"})
+
+    def test_prompt_tells_the_agent_not_to_commit_or_push(self):
+        bead = BeadWork("b", 1, "code", "t", {"files": ["a"]}, WorktreeRef("/w", "br"), (),
+                        None, (), None)
+        self.assertIn("Do not commit, push or change branches; the executor commits for you.",
+                      build_prompt(bead))
 
     def test_scrub_secrets_drops_tokens_and_api_keys(self):
         out = scrub_secrets({"GITHUB_TOKEN": "a", "X_API_KEY": "b", "PATH": "/bin"})

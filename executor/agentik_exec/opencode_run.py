@@ -37,6 +37,7 @@ from .safety import (GIT_IDENT, GIT_SAFE, TAMPERED, ConfigGuard, agent_env,  # n
 
 OPENCODE_TIMEOUT = 3600
 MAX_PROMPT_CHARS = 100000
+NO_GIT_LINE = "Do not commit, push or change branches; the executor commits for you."
 _SHA = re.compile(r"[0-9a-f]{40}")
 LOCAL_CONTEXT = 32768
 KEYED_CONTEXT = 200000
@@ -104,6 +105,7 @@ def build_prompt(bead: BeadWork) -> str:
     run_cmds = ctx.get("run") or []
     if run_cmds:
         parts.append("Run these commands to check your work:\n" + "\n".join(run_cmds))
+    parts.append(NO_GIT_LINE)
     base = "\n\n".join(parts)
     findings = ctx.get("findings") or []
     if findings:
