@@ -466,6 +466,26 @@ class RunTests(unittest.TestCase):
         self.assertEqual(r.outcome, "left_branch", r.reason)
         self.assertIn("refs/replace/", r.reason)
 
+    def test_operator_branch_turned_into_a_symref_to_the_bead_branch_is_left_branch(self):
+        git(self.tmp / "clone", "branch", "main", self.base)  # same tip as the bead branch
+        self.plan(edits={"a": "x"},
+                  shell=["git symbolic-ref refs/heads/main refs/heads/factory/bd-1-1"])
+        r = run_coder(self.cfg, self.bead(files=["a"]), QWEN_CODER, None)
+        self.assertEqual(r.outcome, "left_branch", r.reason)
+        self.assertIn("refs/heads/main", r.reason)
+        self.assertIsNone(r.commit)
+        self.assertEqual(git(self.wt, "rev-list", "--count", self.base + "..HEAD"), "0")
+
+    def test_operator_branch_turned_into_a_symref_to_a_new_factory_branch_is_left_branch(self):
+        git(self.tmp / "clone", "branch", "main", self.base)
+        self.plan(edits={"a": "x"}, shell=[
+            "git branch factory/x %s" % self.base,
+            "git symbolic-ref refs/heads/main refs/heads/factory/x"])
+        r = run_coder(self.cfg, self.bead(files=["a"]), QWEN_CODER, None)
+        self.assertEqual(r.outcome, "left_branch", r.reason)
+        self.assertIn("refs/heads/main", r.reason)
+        self.assertIsNone(r.commit)
+
     def test_factory_and_remote_refs_may_change(self):
         self.plan(edits={"a": "x"}, shell=[
             "git branch factory/other", "git update-ref refs/remotes/origin/x HEAD"])

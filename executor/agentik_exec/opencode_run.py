@@ -236,10 +236,19 @@ REASON_MAX = 300
 
 
 def ref_snapshot(wt: Path) -> Dict[str, str]:
-    """refname -> object name for every ref the checkout sees (Agentik's own git)."""
-    out = _git(wt, "for-each-ref", "--format=%(objectname) %(refname)").stdout
-    return {name: sha for sha, _, name in (line.partition(" ") for line in out.splitlines())
-            if name}
+    """refname -> "<object name> <symref target>" for every ref the checkout sees (Agentik's
+    own git). The target is empty for an ordinary ref, so a ref that becomes or stops being a
+    symref, or whose target changes, counts as moved even when it resolves to the same object
+    (`git symbolic-ref refs/heads/main refs/heads/factory/<bead>` would otherwise pass and then
+    follow the fold's commit). HEAD is not listed; the branch check covers it."""
+    out = _git(wt, "for-each-ref", "--format=%(objectname) %(refname) %(symref)").stdout
+    snap = {}  # type: Dict[str, str]
+    for line in out.splitlines():
+        sha, _, rest = line.partition(" ")
+        name, _, target = rest.partition(" ")
+        if name:
+            snap[name] = "%s %s" % (sha, target)
+    return snap
 
 
 def moved_refs(before: Dict[str, str], after: Dict[str, str]) -> List[str]:
