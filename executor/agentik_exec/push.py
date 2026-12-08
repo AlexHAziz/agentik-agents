@@ -95,10 +95,31 @@ def push_branch(link: RunnerLink, bead: BeadWork, commit: str) -> None:
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",
         })
-        cmd = (["git"] + GIT_SAFE + ["-c", "credential.helper=", "push", "--porcelain", "--",
-               url, "%s:refs/heads/%s" % (commit, bead.worktree.branch)])
+        # Push from a throwaway bare repo that borrows the clone's objects, so the clone's own
+        # config (which the coder may have changed: pushInsteadOf, http.proxy, ...) is never read.
+        # The repo is created and read before the credentials enter the environment.
+        repo = os.path.join(tmp, "repo.git")
+        benv = {k: v for k, v in env.items() if not k.startswith("AGENTIK_ASKPASS_")}
         try:
-            proc = subprocess.run(cmd, cwd=str(Path(bead.worktree.path)), env=env,
+            common = subprocess.run(
+                ["git"] + GIT_SAFE + ["rev-parse", "--git-common-dir"],
+                cwd=str(Path(bead.worktree.path)), env=benv, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+            objects = os.path.realpath(os.path.join(str(bead.worktree.path), common, "objects"))
+            subprocess.run(["git", "init", "-q", "--bare", "--template=", repo], cwd=tmp,
+                           env=benv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=60, check=True)
+            alt = os.path.join(repo, "objects", "info")
+            os.makedirs(alt, exist_ok=True)
+            with open(os.path.join(alt, "alternates"), "w") as f:
+                f.write(objects + "\n")
+        except (subprocess.SubprocessError, OSError) as e:
+            raise PushError("cannot prepare push repository: %s" % redact(str(e), password, url))
+        cmd = (["git", "--git-dir=" + repo] + GIT_SAFE
+               + ["-c", "credential.helper=", "push", "--porcelain", "--",
+                  url, "%s:refs/heads/%s" % (commit, bead.worktree.branch)])
+        try:
+            proc = subprocess.run(cmd, cwd=tmp, env=env,
                                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                   timeout=PUSH_TIMEOUT)
         except subprocess.TimeoutExpired:

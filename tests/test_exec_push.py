@@ -171,6 +171,22 @@ class PushTests(unittest.TestCase):
             push_branch(self.link, self.bead, self.commit)
         self.assertEqual(git(self.remote, "rev-parse", "refs/heads/factory/bd-1-1"), diverged)
 
+    def test_local_pushinsteadof_cannot_redirect(self):
+        evil = self.tmp / "evil.git"
+        git(self.tmp, "init", "-q", "--bare", str(evil))
+        real = "file://" + str(self.remote)
+        git(self.clone, "config", "url.file://%s.pushInsteadOf" % evil, real)
+        push_branch(self.link, self.bead, self.commit)
+        self.assertEqual(ls_remote(self.remote, "factory/bd-1-1"), self.commit)
+        self.assertEqual(subprocess.run(["git", "-C", str(evil), "branch"],
+                                        capture_output=True, text=True).stdout, "")
+
+    def test_local_http_proxy_config_not_read(self):
+        git(self.clone, "config", "http.proxy", "http://127.0.0.1:1")
+        git(self.clone, "config", "http.sslVerify", "false")
+        push_branch(self.link, self.bead, self.commit)
+        self.assertEqual(ls_remote(self.remote, "factory/bd-1-1"), self.commit)
+
     def test_redact_removes_password_and_userinfo(self):
         text = ("fatal: https://x-access-token:" + TOKEN + AT + "h/r.git failed " + TOKEN
                 + " and https://bob" + AT + "h/z")
