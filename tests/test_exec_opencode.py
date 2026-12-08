@@ -140,6 +140,27 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("Do not commit, push or change branches; the executor commits for you.",
                       build_prompt(bead))
 
+    def _bead(self, **ctx):
+        context = {"files": ["a"]}
+        context.update(ctx)
+        return BeadWork("b", 1, "code", "t", context, WorktreeRef("/w", "br"), (), None, (),
+                        None)
+
+    def test_plan_excerpt_is_fenced_in_the_prompt(self):
+        prompt = build_prompt(self._bead(plan_excerpt="Step 2: add hello.\n```py\nx\n```"))
+        self.assertIn("Plan excerpt", prompt)
+        self.assertIn("\n````\nStep 2: add hello.\n```py\nx\n```\n````", prompt)
+        for empty in ("", None, 3, ["x"]):
+            self.assertNotIn("Plan excerpt", build_prompt(self._bead(plan_excerpt=empty)))
+
+    def test_plan_excerpt_stays_inside_the_cap_after_the_findings(self):
+        findings = [{"severity": "minor", "file": "a", "line": 1, "message": "fix me"}]
+        prompt = build_prompt(self._bead(plan_excerpt="\u00e9" * 80000, findings=findings))
+        self.assertLessEqual(len(prompt.encode("utf-8")), 100000)
+        self.assertIn("fix me", prompt)
+        self.assertIn("[plan excerpt truncated]", prompt)
+        self.assertTrue(prompt.endswith("```"))
+
     def test_scrub_secrets_drops_tokens_and_api_keys(self):
         out = scrub_secrets({"GITHUB_TOKEN": "a", "X_API_KEY": "b", "PATH": "/bin"})
         self.assertEqual(out, {"PATH": "/bin"})

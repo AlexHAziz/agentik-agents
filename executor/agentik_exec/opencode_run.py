@@ -117,7 +117,8 @@ def cap_bytes(text: str, limit: int, marker: str = "") -> str:
 
 def build_prompt(bead: BeadWork) -> str:
     """The coder's prompt, at most MAX_PROMPT_BYTES: the task, the allowed files, the check
-    commands and the no-git line first; review findings (fix beads) in the room left."""
+    commands and the no-git line first; review findings (fix beads), then the fenced plan
+    excerpt, each in the room left."""
     ctx = bead.context
     parts = [str(bead.task).strip(),
              "Allowed files (edit only these): " + ", ".join(ctx.get("files") or [])]
@@ -133,7 +134,24 @@ def build_prompt(bead: BeadWork) -> str:
                  for i, f in enumerate(findings, 1)]
         section = "\n\nFindings from review to fix:\n" + "\n".join(lines)
         base += cap_bytes(section, MAX_PROMPT_BYTES - nbytes(base), "\n[findings truncated]")
+    excerpt = ctx.get("plan_excerpt")
+    if isinstance(excerpt, str) and excerpt.strip():
+        base += _plan_section(excerpt.strip("\n"), MAX_PROMPT_BYTES - nbytes(base))
     return cap_bytes(base, MAX_PROMPT_BYTES)
+
+
+def _plan_section(excerpt: str, room: int) -> str:
+    """The plan excerpt in a backtick fence longer than any backtick run inside it, cut to fit
+    `room` bytes; empty if not even a cut excerpt fits."""
+    runs = re.findall(r"`+", excerpt)
+    fence = "`" * max(3, max((len(r) for r in runs), default=0) + 1)
+    head = "\n\nPlan excerpt (background for the task):\n%s\n" % fence
+    tail = "\n" + fence
+    marker = "\n[plan excerpt truncated]"
+    left = room - nbytes(head) - nbytes(tail)
+    if left <= nbytes(marker):
+        return ""
+    return head + cap_bytes(excerpt, left, marker) + tail
 
 
 def _git(cwd: Path, *args: str, check: bool = True) -> "subprocess.CompletedProcess[str]":

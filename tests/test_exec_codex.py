@@ -104,13 +104,16 @@ class RunCodexTests(CodexBase):
         self.plan(edits={"a.py": "x\n"})
         with patched_environ(SSH_AUTH_SOCK="/s", OPENAI_API_KEY="sk-x", CODEX_HOME="/elsewhere",
                              OPENCODE_CONFIG="/c"):
-            r = run_codex(self.cfg, self.bead(files=["a.py"]), CODEX)
+            r = run_codex(self.cfg, self.bead(files=["a.py"], plan_excerpt="step one of the plan"),
+                          CODEX)
         rec = self.recorded()
         self.assertEqual(rec["argv"][1:8], ["exec", "--json", "--sandbox", "workspace-write",
                                             "--skip-git-repo-check", "-m", "gpt-codex"])
         self.assertIn("model_reasoning_effort=high", rec["argv"])
         self.assertEqual(rec["argv"][-2], "--")
         self.assertIn("write hello", rec["argv"][-1])
+        self.assertIn("Plan excerpt", rec["argv"][-1])
+        self.assertIn("step one of the plan", rec["argv"][-1])
         self.assertEqual(rec["env"]["CODEX_HOME"], str(self.cfg.codex_home))
         self.assertEqual(rec["env"]["GIT_SSH_COMMAND"], "false")
         for name in ("SSH_AUTH_SOCK", "OPENAI_API_KEY", "OPENCODE_CONFIG",
