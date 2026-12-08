@@ -273,6 +273,13 @@ class ProviderTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertTrue(validate_pool(pool_from_json(cloud_json(prices=bad)), Settings()))
 
+    def test_only_keyed_providers_carry_prices(self):
+        codex = cloud_json(provider="codex", runtime="codex", effort={"reasoning": "high"})
+        self.assertIn("carry prices", " ".join(validate_pool(pool_from_json(codex), Settings())))
+        j = json.loads(json.dumps(LOCAL_JSON))
+        j["rungs"][0]["prices"] = {"foo": "bar"}
+        self.assertTrue(validate_pool(pool_from_json(j), Settings()))
+
     def test_bad_provider_or_prices_shape_raises(self):
         j = cloud_json()
         j["rungs"][0]["prices"] = "cheap"

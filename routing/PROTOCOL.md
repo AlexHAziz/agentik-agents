@@ -6,7 +6,8 @@ from the menu each bead carries, runs coders and reviewers, pushes, and reports 
 
 `agentik_routing/protocol.py` is the reference implementation. Its parsers are strict:
 - an unknown key, a wrong type, an out-of-range value or a missing `protocol` raises
-  `ProtocolError`;
+  `ProtocolError`, and so does anything else a hostile line trips (huge numbers, deep nesting,
+  odd types): nothing else ever escapes a parser;
 - nothing is half-parsed;
 - each side refuses to emit a message the other side would refuse.
 
@@ -32,23 +33,23 @@ written with sorted keys and no spaces.
 | field | value |
 |---|---|
 | `batch_id`, `project` | non-empty strings |
-| `repo` | `{"path": <absolute>, "remote": <name>, "base": <branch>}` |
+| `repo` | `{"path": <absolute>, "remote": <name>, "base": <branch>}`; the remote and base start with a letter, digit or `_` and contain no `..` |
 | `beads` | non-empty list of beads (below) |
-| `remaining_usd` | the month's remaining paid budget, or `null` when no paid model is in any menu |
+| `remaining_usd` | the month's remaining paid budget; `null` only when no menu holds an `anthropic` or `openai` model |
 | `parallel` | how many beads Agentik may run at once, 1 to 8 |
 
 Each bead:
 
 | field | value |
 |---|---|
-| `id` | letters, digits, `.`, `_`, `-` |
+| `id` | letters, digits, `.`, `_`, `-`; starts with a letter, digit or `_`; no `..` (the same rule applies wherever a bead id appears) |
 | `attempt` | integer ≥ 1 |
 | `kind` | `code`, `review` or `fix` |
 | `task` | the task text |
 | `context` | a JSON object: plan excerpt, files, findings to fix, and so on |
 | `worktree` | `{"path": <absolute>, "branch": "factory/<id>-<attempt>"}`, created by the runner |
-| `menu` | the models this bead may use (below), cheapest first |
-| `bead_cap_usd` | the most this bead may spend, or `null` when unmetered |
+| `menu` | the models this bead may use (below), cheapest first; no rung or model twice |
+| `bead_cap_usd` | the most this bead may spend; `null` only when its menu holds no `anthropic` or `openai` model |
 | `prior` | `[{"model", "outcome"}]`: earlier attempts, oldest first |
 | `review` | review beads only: `{"commit": <40 hex>, "roles": ["correctness", "design"]}` |
 
@@ -64,6 +65,8 @@ Each menu entry:
 | `cost` | per attempt, in the pool's unit |
 | `prices` | `{"input_usd_per_mtok", "output_usd_per_mtok"}`, or `null` |
 | `endpoint` | the model server's URL for local models, or `null` |
+
+A menu entry obeys the same rules as the pool rung it came from (effort keys per runtime, provider and runtime pairing, prices only and always for `anthropic` and `openai`).
 
 Agentik must use only models in the bead's menu. If the model it picks costs more than
 `bead_cap_usd`, it sends `failed` with kind `budget` instead of picking a cheaper one. The runner
@@ -86,6 +89,7 @@ Example:
 
 - **Finding:** `{"severity": "critical"|"important"|"minor", "file": <path or "">, "line": <int ≥ 1 or null>, "message"}`.
 - **Branch names:** `done.branch` must be `factory/<bead>-<attempt>` for the same bead and attempt.
+- **Remote:** `done.remote` follows the same rule as `repo.remote`. The runner also requires it to equal the batch's `repo.remote`, and passes every git argument after `--`.
 
 Examples:
 

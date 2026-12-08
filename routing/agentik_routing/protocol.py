@@ -6,15 +6,18 @@ socket, one JSON line per request and per response. Every message carries
 `"protocol": PROTOCOL_VERSION` and a `"type"`. Parsing is strict: unknown keys, wrong types and
 out-of-range values raise `ProtocolError`, and nothing is ever half-parsed. See PROTOCOL.md.
 """
+import functools
 import json
 import math
 import re
 import types
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, TypeVar, Union
 
+from .guard import MAX_PARALLEL
 from .menu import MenuEntry
-from .pools import CLAUDE_LEVELS, CODEX_EFFORTS, PRICE_KEYS, PROVIDERS, RUNTIMES
+from .pools import (KEYED_PROVIDERS, PRICE_KEYS, PROVIDERS, RUNTIMES, Rung, _effort_problems,
+                    _provider_problems)
 
 PROTOCOL_VERSION = 1
 BEAD_KINDS = ("code", "review", "fix")
@@ -22,16 +25,35 @@ FAIL_KINDS = ("attempt", "infra", "budget", "no_model", "give_up")
 ROLES = ("correctness", "design")
 SEVERITIES = ("critical", "important", "minor")
 NEEDS = ("model", "git_push")
-MAX_PARALLEL = 8  # same hard cap as guard.MAX_PARALLEL
+MAX_MONEY = 1e12  # far above any real budget; refuses absurd values before float() overflows
 
-_ID = re.compile(r"^[A-Za-z0-9._-]+$")
-_BRANCH = re.compile(r"^factory/[A-Za-z0-9._-]+-[0-9]+$")
-_SHA = re.compile(r"^[0-9a-f]{40}$")
-_URL = re.compile(r"^https?://\S+$")
+# fullmatch everywhere: `$` alone would let a trailing newline through.
+_ID = re.compile(r"(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._-]*")
+_REF = re.compile(r"(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._/-]*")  # remotes and branches given to git
+_BRANCH = re.compile(r"factory/[A-Za-z0-9_][A-Za-z0-9._-]*-[0-9]+")
+_SHA = re.compile(r"[0-9a-f]{40}")
+_URL = re.compile(r"https?://\S+")
 
 
 class ProtocolError(ValueError):
     pass
+
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _refusing(fn: _F) -> _F:
+    """Whatever a hostile message trips inside a parser comes out as ProtocolError."""
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except ProtocolError:
+            raise
+        except (TypeError, ValueError, OverflowError, RecursionError, KeyError,
+                AttributeError) as e:
+            raise ProtocolError("refused: %s" % type(e).__name__)
+    return wrapper  # type: ignore
 
 
 # -- batch ------------------------------------------------------------------------------------
@@ -199,13 +221,15 @@ def _str(v: Any, where: str, allow_empty: bool = False) -> str:
 
 
 def _match(v: Any, where: str, rx: "re.Pattern", what: str) -> str:
-    if not isinstance(v, str) or not rx.match(v):
+    if not isinstance(v, str) or not rx.fullmatch(v):
         raise _fail(where, "must be %s" % what)
     return v
 
 
 def _int(v: Any, where: str, lo: int, hi: Optional[int] = None) -> int:
-    if type(v) is not int or v < lo or (hi is not None and v > hi):
+    if hi is None:
+        hi = 1 << 31
+    if type(v) is not int or v < lo or v > hi:
         raise _fail(where, "must be an integer from %d%s" % (lo, " to %d" % hi if hi else " up"))
     return v
 
@@ -213,8 +237,9 @@ def _int(v: Any, where: str, lo: int, hi: Optional[int] = None) -> int:
 def _money(v: Any, where: str, nullable: bool = False) -> Optional[float]:
     if v is None and nullable:
         return None
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
-        raise _fail(where, "must be a finite number >= 0")
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not -1 < v <= MAX_MONEY \
+            or not math.isfinite(v) or v < 0:
+        raise _fail(where, "must be a finite number from 0 to %g" % MAX_MONEY)
     return float(v)
 
 
@@ -260,32 +285,35 @@ _ENTRY_KEYS = ("rung_id", "model", "provider", "runtime", "effort", "capability"
 
 
 def _entry_from(v: Any, where: str) -> MenuEntry:
+    """A menu entry obeys the same rules as the pool rung it came from."""
     d = _obj(v, where, _ENTRY_KEYS)
-    runtime = _one_of(d["runtime"], where + ".runtime", RUNTIMES)
-    effort = d["effort"]
-    if not isinstance(effort, Mapping):
+    if not isinstance(d["effort"], Mapping):
         raise _fail(where + ".effort", "must be a JSON object")
-    if runtime == "codex" and effort.get("reasoning") not in CODEX_EFFORTS:
-        raise _fail(where + ".effort", "codex needs reasoning in %s" % ", ".join(CODEX_EFFORTS))
-    if runtime == "claude-code" and effort.get("level") not in CLAUDE_LEVELS:
-        raise _fail(where + ".effort", "claude-code needs level in %s" % ", ".join(CLAUDE_LEVELS))
-    cost = d["cost"]
-    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) \
-            or cost <= 0:
-        raise _fail(where + ".cost", "must be a finite number above 0")
     prices = d["prices"]
     if prices is not None:
         p = _obj(prices, where + ".prices", PRICE_KEYS)
-        for k in PRICE_KEYS:
-            _money(p[k], where + ".prices." + k)
-        prices = types.MappingProxyType({k: float(p[k]) for k in PRICE_KEYS})
+        prices = {k: _money(p[k], where + ".prices." + k) for k in PRICE_KEYS}
+    cost = _money(d["cost"], where + ".cost")
+    if not cost > 0:
+        raise _fail(where + ".cost", "must be above 0")
     endpoint = d["endpoint"]
     if endpoint is not None:
         _match(endpoint, where + ".endpoint", _URL, "an http(s) URL")
-    return MenuEntry(_str(d["rung_id"], where + ".rung_id"), _str(d["model"], where + ".model"),
-                     _one_of(d["provider"], where + ".provider", PROVIDERS), runtime,
-                     _frozen(effort), _int(d["capability"], where + ".capability", 1, 5),
-                     float(cost), prices, endpoint)
+    rung = Rung(_str(d["rung_id"], where + ".rung_id"), _str(d["model"], where + ".model"),
+                _one_of(d["runtime"], where + ".runtime", RUNTIMES), dict(d["effort"]),
+                _int(d["capability"], where + ".capability", 1, 5), cost, "menu", None,
+                _one_of(d["provider"], where + ".provider", PROVIDERS), prices)
+    problems = _effort_problems(where, rung.runtime, rung.effort) \
+        + _provider_problems(where, True, rung)
+    if problems:
+        raise ProtocolError(problems[0])
+    return MenuEntry(rung.id, rung.model, rung.provider, rung.runtime, _frozen(d["effort"]),
+                     rung.capability, cost,
+                     types.MappingProxyType(prices) if prices is not None else None, endpoint)
+
+
+def _paid(menu: Tuple[MenuEntry, ...]) -> bool:
+    return any(e.provider in KEYED_PROVIDERS for e in menu)
 
 
 def _entry_to(e: MenuEntry) -> Dict[str, Any]:
@@ -317,6 +345,12 @@ def _bead_from(v: Any, where: str) -> BeadWork:
     wt = _obj(d["worktree"], where + ".worktree", ("path", "branch"))
     if not isinstance(d["menu"], list):
         raise _fail(where + ".menu", "must be a list")
+    menu = tuple(_entry_from(e, "%s.menu.%d" % (where, i)) for i, e in enumerate(d["menu"]))
+    if len({e.rung_id for e in menu}) != len(menu) or len({e.model for e in menu}) != len(menu):
+        raise _fail(where + ".menu", "must not repeat a rung or a model")
+    cap = _money(d["bead_cap_usd"], where + ".bead_cap_usd", nullable=True)
+    if cap is None and _paid(menu):
+        raise _fail(where + ".bead_cap_usd", "is required when the menu holds a metered model")
     if not isinstance(d["prior"], list):
         raise _fail(where + ".prior", "must be a list")
     prior = []
@@ -330,7 +364,8 @@ def _bead_from(v: Any, where: str) -> BeadWork:
             raise _fail(where, "a review bead needs review")
         r = _obj(d["review"], where + ".review", ("commit", "roles"))
         roles = r["roles"]
-        if not isinstance(roles, list) or not roles or len(set(roles)) != len(roles):
+        if not isinstance(roles, list) or not roles or \
+                not all(isinstance(x, str) for x in roles) or len(set(roles)) != len(roles):
             raise _fail(where + ".review.roles", "must be a non-empty list without repeats")
         review = ReviewRef(_match(r["commit"], where + ".review.commit", _SHA,
                                   "40 lowercase hex characters"),
@@ -339,29 +374,32 @@ def _bead_from(v: Any, where: str) -> BeadWork:
         raise _fail(where, "only a review bead may carry review")
     _branch_of(wt["branch"], d["id"], d["attempt"], where + ".worktree.branch")
     return BeadWork(
-        _match(d["id"], where + ".id", _ID, "letters, digits, '.', '_' or '-'"),
+        _bead_id(d["id"], where + ".id"),
         _int(d["attempt"], where + ".attempt", 1), kind, _str(d["task"], where + ".task"),
         _frozen(d["context"]),
         WorktreeRef(_abs_path(wt["path"], where + ".worktree.path"),
                     _match(wt["branch"], where + ".worktree.branch", _BRANCH,
                            "factory/<bead>-<attempt>")),
-        tuple(_entry_from(e, "%s.menu.%d" % (where, i)) for i, e in enumerate(d["menu"])),
-        _money(d["bead_cap_usd"], where + ".bead_cap_usd", nullable=True), tuple(prior), review)
+        menu, cap, tuple(prior), review)
 
 
+@_refusing
 def batch_from_json(doc: Any) -> Batch:
     d = _obj(doc, "batch", _BATCH_KEYS)
     _header(d, "batch", "batch")
     repo = _obj(d["repo"], "batch.repo", ("path", "remote", "base"))
     if not isinstance(d["beads"], list) or not d["beads"]:
         raise _fail("batch.beads", "must be a non-empty list")
+    beads = tuple(_bead_from(b, "batch.beads.%d" % i) for i, b in enumerate(d["beads"]))
+    remaining = _money(d["remaining_usd"], "batch.remaining_usd", nullable=True)
+    if remaining is None and any(_paid(b.menu) for b in beads):
+        raise _fail("batch.remaining_usd", "is required when a menu holds a metered model")
     return Batch(
         _str(d["batch_id"], "batch.batch_id"), _str(d["project"], "batch.project"),
         RepoRef(_abs_path(repo["path"], "batch.repo.path"),
-                _str(repo["remote"], "batch.repo.remote"), _str(repo["base"], "batch.repo.base")),
-        tuple(_bead_from(b, "batch.beads.%d" % i) for i, b in enumerate(d["beads"])),
-        _money(d["remaining_usd"], "batch.remaining_usd", nullable=True),
-        _int(d["parallel"], "batch.parallel", 1, MAX_PARALLEL))
+                _match(repo["remote"], "batch.repo.remote", _REF, "a remote name"),
+                _match(repo["base"], "batch.repo.base", _REF, "a branch name")),
+        beads, remaining, _int(d["parallel"], "batch.parallel", 1, MAX_PARALLEL))
 
 
 def _bead_to(b: BeadWork) -> Dict[str, Any]:
@@ -395,8 +433,8 @@ def _load(line: Any, where: str) -> Mapping[str, Any]:
         raise _fail(where, "must be a line of text")
     try:
         d = json.loads(line)
-    except ValueError as e:
-        raise _fail(where, "not JSON: %s" % e)
+    except (ValueError, RecursionError) as e:
+        raise _fail(where, "not JSON: %s" % type(e).__name__)
     if not isinstance(d, dict):
         raise _fail(where, "must be a JSON object")
     if d.get("protocol") != PROTOCOL_VERSION or type(d.get("protocol")) is not int:
@@ -424,14 +462,18 @@ def _finding_from(v: Any, where: str) -> Finding:
                    _str(f["message"], where + ".message"))
 
 
+def _bead_id(v: Any, where: str) -> str:
+    return _match(v, where, _ID, "a bead id (letters, digits, '.', '_' or '-', no '..')")
+
+
 def _event_from_dict(d: Mapping[str, Any]) -> Event:
     t = d.get("type")
-    if t not in _EVENT_KEYS:
+    if not isinstance(t, str) or t not in _EVENT_KEYS:
         raise _fail("event", "unknown type %r" % (t,))
     w = "event." + t
     d = _obj(d, w, ("protocol", "type") + _EVENT_KEYS[t])
     if t == "started":
-        return Started(_str(d["bead"], w), _int(d["attempt"], w + ".attempt", 1),
+        return Started(_bead_id(d["bead"], w + ".bead"), _int(d["attempt"], w + ".attempt", 1),
                        _str(d["model"], w), _int(d["difficulty"], w + ".difficulty", 1, 5),
                        _str(d["rung"], w))
     if t == "swapped":
@@ -443,26 +485,27 @@ def _event_from_dict(d: Mapping[str, Any]) -> Event:
                        _str(d["to"], w + ".to"), secs)
     if t == "done":
         _branch_of(d["branch"], d["bead"], d["attempt"], w + ".branch")
-        return Done(_str(d["bead"], w), _int(d["attempt"], w + ".attempt", 1),
+        return Done(_bead_id(d["bead"], w + ".bead"), _int(d["attempt"], w + ".attempt", 1),
                     _str(d["model"], w),
                     _match(d["branch"], w + ".branch", _BRANCH, "factory/<bead>-<attempt>"),
                     _match(d["commit"], w + ".commit", _SHA, "40 lowercase hex characters"),
-                    _str(d["remote"], w + ".remote"))
+                    _match(d["remote"], w + ".remote", _REF, "a remote name"))
     if t == "verdict":
         if not isinstance(d["findings"], list):
             raise _fail(w + ".findings", "must be a list")
         verdict = _one_of(d["verdict"], w + ".verdict", ("pass", "fail"))
-        return ReviewVerdict(_str(d["bead"], w), _one_of(d["role"], w + ".role", ROLES),
+        return ReviewVerdict(_bead_id(d["bead"], w + ".bead"), _one_of(d["role"], w + ".role", ROLES),
                              _str(d["model"], w), verdict == "pass",
                              tuple(_finding_from(f, "%s.findings.%d" % (w, i))
                                    for i, f in enumerate(d["findings"])))
     if t == "failed":
-        return Failed(_str(d["bead"], w), _int(d["attempt"], w + ".attempt", 1),
+        return Failed(_bead_id(d["bead"], w + ".bead"), _int(d["attempt"], w + ".attempt", 1),
                       _one_of(d["kind"], w + ".kind", FAIL_KINDS),
                       _str(d["reason"], w + ".reason", allow_empty=True))
     return BatchEnd(_str(d["summary"], w + ".summary", allow_empty=True))
 
 
+@_refusing
 def event_from_line(line: str) -> Event:
     return _event_from_dict(_load(line, "event"))
 
@@ -518,20 +561,23 @@ def request_to_line(r: Request) -> str:
     return _dump(_request_dict(r))
 
 
+@_refusing
 def request_from_line(line: str) -> Request:
     d = _load(line, "request")
     t = d.get("type")
+    if not isinstance(t, str):
+        raise _fail("request", "type must be a string")
     if t == "machine_state":
         _obj(d, "request.machine_state", ("protocol", "type"))
         return MachineStateReq()
     if t == "credentials":
         d = _obj(d, "request.credentials", ("protocol", "type", "bead", "attempt", "need"))
-        return CredentialsReq(_str(d["bead"], "request.credentials.bead"),
+        return CredentialsReq(_bead_id(d["bead"], "request.credentials.bead"),
                               _int(d["attempt"], "request.credentials.attempt", 1),
                               _one_of(d["need"], "request.credentials.need", NEEDS))
     if t == "budget":
         d = _obj(d, "request.budget", ("protocol", "type", "bead"))
-        return BudgetReq(_str(d["bead"], "request.budget.bead"))
+        return BudgetReq(_bead_id(d["bead"], "request.budget.bead"))
     raise _fail("request", "unknown type %r" % (t,))
 
 
@@ -558,10 +604,12 @@ def _response_from_dict(d: Mapping[str, Any]) -> Response:
     return Response(d["ok"], dict(d["data"]), err)
 
 
+@_refusing
 def response_from_line(line: str) -> Response:
     return _response_from_dict(_load(line, "response"))
 
 
 __all__ = [n for n in dir() if not n.startswith("_") and n not in (
-    "json", "math", "re", "types", "dataclass", "Any", "Dict", "List", "Mapping", "Optional",
-    "Tuple", "Union")]
+    "functools", "json", "math", "re", "types", "dataclass", "Any", "Callable", "Dict", "List",
+    "Mapping", "Optional", "Tuple", "TypeVar", "Union", "Rung", "MenuEntry", "MAX_PARALLEL",
+    "KEYED_PROVIDERS", "PRICE_KEYS", "PROVIDERS", "RUNTIMES")]

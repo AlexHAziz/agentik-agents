@@ -189,6 +189,8 @@ def _provider_problems(label: str, pool_cloud: Any, r: Rung) -> List[str]:
         problems.append("%s: a local pool may hold only local providers, not %r" % (label, p))
     if (p == "codex") != (r.runtime == "codex"):
         problems.append("%s: provider codex goes with runtime codex only" % label)
+    if p not in KEYED_PROVIDERS and r.prices is not None:
+        problems.append("%s: only anthropic and openai rungs carry prices" % label)
     if p in KEYED_PROVIDERS:
         if r.runtime != "opencode":
             problems.append("%s: provider %s needs runtime opencode" % (label, p))

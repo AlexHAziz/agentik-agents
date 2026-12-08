@@ -38,7 +38,7 @@ GOOD_BATCH = {
         {"id": "bd-2", "attempt": 2, "kind": "review", "task": "Review bd-2",
          "context": {},
          "worktree": {"path": "/srv/state/scratch/worktrees/bd-2-2", "branch": "factory/bd-2-2"},
-         "menu": [ENTRY], "bead_cap_usd": None,
+         "menu": [ENTRY], "bead_cap_usd": 2.5,
          "prior": [{"model": "claude-haiku-5-5", "outcome": "done"}],
          "review": {"commit": SHA, "roles": ["correctness", "design"]}},
     ],
@@ -118,8 +118,13 @@ class BatchTests(unittest.TestCase):
 
     def test_nulls_allowed_where_optional(self):
         d = copy.deepcopy(GOOD_BATCH)
+        d["beads"] = [copy.deepcopy(GOOD_BATCH["beads"][0])]
+        d["beads"][0]["menu"] = [LOCAL_ENTRY]
+        d["beads"][0]["bead_cap_usd"] = None
         d["remaining_usd"] = None
-        self.assertIsNone(batch_from_json(d).remaining_usd)
+        b = batch_from_json(d)
+        self.assertIsNone(b.remaining_usd)
+        self.assertIsNone(b.beads[0].bead_cap_usd)
 
     def test_review_bead_requires_review_and_code_bead_forbids_it(self):
         with self.assertRaises(ProtocolError):
@@ -132,6 +137,108 @@ class BatchTests(unittest.TestCase):
         for bad in ([], "batch", None, 1):
             with self.assertRaises(ProtocolError):
                 batch_from_json(bad)
+
+
+def _with(path, value):
+    """GOOD_BATCH with an explicit value (None kept as JSON null) at a dotted path."""
+    d = copy.deepcopy(GOOD_BATCH)
+    parts = path.split(".")
+    cur = d
+    for p in parts[:-1]:
+        cur = cur[int(p)] if isinstance(cur, list) else cur[p]
+    if isinstance(cur, list):
+        cur[int(parts[-1])] = value
+    else:
+        cur[parts[-1]] = value
+    return d
+
+
+class HostileTests(unittest.TestCase):
+    """Everything a parser refuses comes out as ProtocolError, never another exception."""
+
+    def assertRefused(self, fn, arg):
+        try:
+            fn(arg)
+        except ProtocolError:
+            return
+        except Exception as e:  # noqa: BLE001 - the point is the exception type
+            self.fail("%s raised %s, not ProtocolError" % (fn.__name__, type(e).__name__))
+        self.fail("%s accepted %r" % (fn.__name__, arg if len(repr(arg)) < 200 else "<big>"))
+
+    def test_unhashable_and_odd_types(self):
+        self.assertRefused(event_from_line, '{"protocol":1,"type":[]}')
+        self.assertRefused(request_from_line, '{"protocol":1,"type":{}}')
+        self.assertRefused(batch_from_json, _with("beads.1.review.roles", [{}]))
+        self.assertRefused(batch_from_json, _with("beads.1.review.roles", [["correctness"]]))
+
+    def test_huge_numbers(self):
+        big = 10 ** 400
+        for path in ("remaining_usd", "beads.0.bead_cap_usd", "beads.0.menu.1.cost",
+                     "beads.0.menu.1.prices.input_usd_per_mtok", "beads.0.attempt"):
+            with self.subTest(path=path):
+                self.assertRefused(batch_from_json, _with(path, big))
+        self.assertRefused(event_from_line, '{"protocol":1,"type":"swapped","endpoint":'
+                           '"http://h/v1","from":null,"to":"m","seconds":' + str(big) + '}')
+
+    def test_deep_nesting(self):
+        deep = "[" * 100000 + "]" * 100000
+        self.assertRefused(event_from_line,
+                           '{"protocol":1,"type":"batch_end","summary":' + deep + '}')
+        self.assertRefused(response_from_line, '{"protocol":1,"type":"response","ok":true,'
+                           '"data":{"x":' + deep + '},"error":null}')
+
+    def test_trailing_newlines_in_patterned_values(self):
+        self.assertRefused(batch_from_json, _with("beads.1.review.commit", SHA + "\n"))
+        self.assertRefused(batch_from_json, _with("beads.0.menu.0.endpoint", "http://x\n"))
+        self.assertRefused(event_from_line, json.dumps(
+            {"protocol": 1, "type": "done", "bead": "b", "attempt": 1, "model": "m",
+             "branch": "factory/b-1", "commit": SHA + "\n", "remote": "origin"}))
+
+    def test_menu_entries_follow_pool_rules(self):
+        cases = [
+            ("beads.0.menu.0.effort", {"max_output_tokens": 1, "evil": "x"}),
+            ("beads.0.menu.0.effort", {}),
+            ("beads.0.menu.0.effort", {"max_output_tokens": -1}),
+            ("beads.0.menu.0.effort", {"max_output_tokens": "8"}),
+            ("beads.0.menu.0.runtime", "claude-code"),          # local provider, wrong effort
+            ("beads.0.menu.1.prices", None),                     # keyed provider needs prices
+            ("beads.0.menu.0.prices", {"input_usd_per_mtok": 1.0,
+                                       "output_usd_per_mtok": 1.0}),  # local carries none
+            ("beads.0.menu", [LOCAL_ENTRY, LOCAL_ENTRY]),        # duplicate entry
+        ]
+        for path, value in cases:
+            with self.subTest(path=path, value=value):
+                self.assertRefused(batch_from_json, _with(path, value))
+        codex = {"rung_id": "codex", "model": "gpt-codex", "provider": "codex",
+                 "runtime": "codex", "effort": {"reasoning": "high",
+                                                "sandbox": "danger-full-access"},
+                 "capability": 4, "cost": 0.7, "prices": None, "endpoint": None}
+        self.assertRefused(batch_from_json, _with("beads.0.menu", [codex]))
+
+    def test_paid_menus_need_caps(self):
+        self.assertRefused(batch_from_json, _with("beads.0.bead_cap_usd", None))
+        self.assertRefused(batch_from_json, _with("remaining_usd", None))
+
+    def test_git_facing_strings_are_ref_safe(self):
+        for path, value in (("repo.remote", "--upload-pack=evil"), ("repo.base", "-x"),
+                            ("repo.base", "main..x"), ("repo.remote", "origin\n")):
+            with self.subTest(path=path, value=value):
+                self.assertRefused(batch_from_json, _with(path, value))
+        self.assertRefused(event_from_line, json.dumps(
+            {"protocol": 1, "type": "done", "bead": "b", "attempt": 1, "model": "m",
+             "branch": "factory/b-1", "commit": SHA, "remote": "--upload-pack=evil"}))
+
+    def test_bead_ids_are_safe_everywhere(self):
+        for bad in ("..", "-x", ".x", "a..b"):
+            with self.subTest(bad=bad):
+                d = _with("beads.0.id", bad)
+                d["beads"][0]["worktree"]["branch"] = "factory/%s-1" % bad
+                self.assertRefused(batch_from_json, d)
+        self.assertRefused(event_from_line, json.dumps(
+            {"protocol": 1, "type": "failed", "bead": "../x", "attempt": 1, "kind": "attempt",
+             "reason": ""}))
+        self.assertRefused(request_from_line,
+                           '{"protocol":1,"type":"budget","bead":"../x"}')
 
 
 class EventTests(unittest.TestCase):
