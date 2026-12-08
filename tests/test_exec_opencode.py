@@ -277,7 +277,7 @@ class RunTests(unittest.TestCase):
                           (dict(edits={"a": "x"}, git_config={"core.hooksPath": "/e"}), ["a"])):
             self.plan(**kw)
             run_coder(self.cfg, self.bead(files=files), QWEN_CODER, None)
-            self.assertEqual([p.name for p in self.homes() if p.name != "config"], [], kw)
+            self.assertEqual([p.name for p in self.homes()], [], kw)
             git(self.wt, "reset", "-q", "--hard", self.base)
             git(self.wt, "clean", "-qfd")
             git(self.wt, "config", "--unset", "core.hookspath") if "git_config" in kw else None
@@ -320,7 +320,7 @@ class RunTests(unittest.TestCase):
         th.join(20)
         opencode_run.resume_runs()
         self.assertEqual(len(errs), 1)
-        self.assertEqual([p.name for p in self.homes() if p.name != "config"], [])
+        self.assertEqual([p.name for p in self.homes()], [])
 
     def test_token_redacted_from_log_when_stopped(self):
         self.plan(edits={"a": "x"}, sleep=30, print_env="OPENCODE_CONFIG_CONTENT")
@@ -474,6 +474,17 @@ class RunTests(unittest.TestCase):
         r = opencode_run.run_coding(self.cfg, b, "x-home", launch(True), passthrough=(Boom,))
         self.assertEqual(r.outcome, "left_branch")
         self.assertIn("refs/heads/rogue", r.reason)
+
+    def test_xdg_config_home_is_the_attempts_own_and_deleted(self):
+        self.plan(edits={"a": "x"}, shell=[
+            'mkdir -p "$XDG_CONFIG_HOME/opencode" && echo kept > "$XDG_CONFIG_HOME/opencode/x"'])
+        r = run_coder(self.cfg, self.bead(files=["a"]), QWEN_CODER, None)
+        self.assertEqual(r.outcome, "ok", r.reason)
+        env = json.loads(self.record.read_text())["env"]
+        attempt = self.cfg.log_dir.parent / "opencode-home" / "bd-1-1"
+        for name in ("CONFIG", "DATA", "CACHE", "STATE"):
+            self.assertEqual(Path(env["XDG_%s_HOME" % name]).parent, attempt)
+        self.assertEqual(self.homes(), [])  # nothing the agent wrote survives the attempt
 
 
 if __name__ == "__main__":

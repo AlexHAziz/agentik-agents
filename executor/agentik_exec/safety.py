@@ -69,10 +69,12 @@ AGENT_GIT_ENV = {"GIT_SSH_COMMAND": "false", "GIT_CONFIG_COUNT": "1",
 
 def agent_env(home: Path, attempt_dir: Path, config: Optional[Dict[str, object]] = None,
               extra: Iterable[str] = ()) -> Dict[str, str]:
-    """Scrubbed environment for a coding agent: owned XDG dirs (config shared under `home`,
-    data/cache/state the attempt's own under `attempt_dir`), no inherited OPENCODE_*/CODEX_*/GIT_*
-    settings, no SSH and no git credential helper (AGENT_GIT_ENV). With a `config` it is OpenCode's: the isolation flags and the inline
-    config are added. Without one (Codex) neither is set; the caller adds CODEX_HOME."""
+    """Scrubbed environment for a coding agent: owned XDG dirs (config, data, cache and state,
+    all the attempt's own under `attempt_dir`, which the caller deletes with the attempt; `home`
+    is kept for the callers' signature), no inherited OPENCODE_*/CODEX_*/GIT_* settings, no
+    SSH and no git credential helper (AGENT_GIT_ENV). With a `config` it is OpenCode's: the
+    isolation flags and the inline config are added. Without one (Codex) neither is set; the
+    caller adds CODEX_HOME."""
     env = {k: v for k, v in _no_git_vars(scrub_secrets(os.environ, extra)).items()
            if not k.startswith(("OPENCODE_", "CODEX_")) and k not in SSH_VARS}
     env.update(AGENT_GIT_ENV)
@@ -80,7 +82,7 @@ def agent_env(home: Path, attempt_dir: Path, config: Optional[Dict[str, object]]
         env.update(OPENCODE_ENV)
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
     for name in XDG_DIRS:
-        d = (Path(home) if name == "config" else Path(attempt_dir)) / name
+        d = Path(attempt_dir) / name
         d.mkdir(parents=True, exist_ok=True)
         env["XDG_%s_HOME" % name.upper()] = str(d)
     return env
