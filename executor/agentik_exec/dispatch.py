@@ -185,9 +185,10 @@ class _Dispatch:
             reason = "limit: %s" % exc
         elif isinstance(exc, PushError):
             # The head only ("git push failed (exit 1)"): git's own output, already redacted
-            # by push.py, goes to the bead's log, not into the event.
+            # by push.py, goes to the bead's log, not into the event. Split on ": ", not ":",
+            # so a head that names "https://" stays whole.
             self.note(bead, "push: %s" % exc)
-            reason = "push failed: %s" % str(exc).split(":", 1)[0]
+            reason = "push failed: %s" % str(exc).split(": ", 1)[0]
         elif isinstance(exc, (LinkError, SwapError, _Infra)):
             reason = str(exc)
         else:
@@ -361,7 +362,7 @@ def dispatch(batch: Batch, cfg: ExecConfig, link: RunnerLink, sink: EventSink,
     try:
         loaded = loaded_by_endpoint(link.machine_state())
     except LinkError as e:
-        d.log("machine state unavailable, no swap ordering: %s" % e)
+        d.log("machine state unavailable, no loaded-first preference: %s" % e)
         loaded = {}
     prepared = _each(batch.beads, d.prepare, batch.parallel, stop)
     ready = [r for r in prepared if r is not None]

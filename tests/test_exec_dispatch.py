@@ -349,6 +349,15 @@ class DispatchTests(DispatchBase):
         self.assertEqual(out.events[0].reason, "base_sha not in clone")
         self.assertIsNone(self._record())  # the coder never ran
 
+    def test_push_reason_keeps_a_url_scheme_whole(self):
+        out = self.run_cli(self.batch([self.code_bead("bd-22", files=["a"])], menu=[QWEN_CODER]),
+                           opencode_plan={"edits": {"a": "x"}}, loaded="qwen3-coder",
+                           creds={"git_push": {"url": "http://example.invalid/r.git",
+                                               "username": "u", "password": PUSH_TOK}})
+        self.assertEqual(self.kinds(out), ["Started", "Failed", "BatchEnd"])
+        self.assertEqual(out.events[1].reason,
+                         "push failed: credentials url must be https:// (got a non-https url)")
+
     def test_socket_gone_mid_batch_fails_infra_and_still_ends(self):
         out = self.run_cli(self.batch([self.code_bead("bd-5", files=["a"])], menu=[SONNET],
                                       cap=5),

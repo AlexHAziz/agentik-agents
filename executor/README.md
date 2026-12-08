@@ -60,18 +60,18 @@ Example:
 
 ## What a dispatch does
 
-1. Reads `machine_state` once to learn which local model each server has loaded (if the runner
-   cannot answer, no swap ordering is applied).
+1. Reads `machine_state` once to learn which local model each server has loaded. If the runner
+   cannot answer, beads are still grouped by local model so each needs one swap; only the
+   preference for the model already loaded is lost.
 2. Prepares every bead, at most `parallel` at a time: the worktree must exist and be on the
    bead's branch, and a code or fix bead's `base_sha` must be in the clone, else `failed`
-   (`infra`). Code and fix beads are assessed for difficulty by
-   chat on the cheapest menu entry, but only if that entry is a local model already loaded or
-   a keyed model (via the broker); otherwise, or on any error, the router's fallback rule
-   gives the difficulty. Then the coder or reviewer is chosen; `budget`, `no_model` and
+   (`infra`). Code and fix beads are assessed for difficulty by chat on the cheapest menu
+   entry, but only if that entry is a local model already loaded or a keyed model (via the
+   broker); otherwise, or on any error, the router's fallback rule gives the difficulty. Then the coder or reviewer is chosen; `budget`, `no_model` and
    `give_up` failures are sent here.
 3. Runs the prepared beads, at most `parallel` at a time, cloud models first, then the loaded
-   local model, then each other local model in turn, so each needs one swap. Two beads never
-   use different models of one local server at the same time.
+   local model, then each other local model in turn, so each needs one swap. Within one
+   dispatch, two beads never use different models of one local server at the same time.
    - **code and fix:** `started`, load the model (`swapped` if it swapped), the coder
      (OpenCode, or Codex for a `codex` runtime), then the push and `done`. A coder outcome
      other than `ok` is `failed` (`attempt`), or `infra` for `git_config_tampered`; nothing is
