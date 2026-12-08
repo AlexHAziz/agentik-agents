@@ -58,7 +58,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         signalled.append(signum)
         stop.set()
         sink.close()
-        opencode_run.stop_runs()  # kills the OpenCode, Codex and swap groups
+        opencode_run.stop_runs()  # kills the OpenCode, Codex, swap and push groups
 
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)

@@ -14,7 +14,9 @@ Two phases, each on at most `batch.parallel` worker threads:
 
 Every bead ends with exactly one terminal event (`done`, `failed`, or a verdict per review role).
 No exception escapes a bead, except SystemExit: `run_group` raises it after
-`opencode_run.stop_runs()` so a SIGTERM unwinds the workers; dispatch then raises `Stopped`.
+`opencode_run.stop_runs()` so a SIGTERM unwinds the workers, and `push_branch` raises it when a
+stop comes before the push starts (the push itself runs in a group stop_runs() kills); dispatch
+then raises `Stopped` after one STOP_GRACE for all the workers.
 
 A `failed` reason is one short line: the exception type or outcome and a short message, never a
 token, a URL with userinfo or raw subprocess output. Push detail goes to the bead's log file.
@@ -23,6 +25,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set
@@ -140,8 +143,9 @@ def _each(items: Sequence[Any], fn: Callable[[Any], Any], parallel: int,
         while t.is_alive() and not stop.is_set():
             t.join(WAIT_TICK)
     if stop.is_set():
+        end = time.monotonic() + STOP_GRACE  # one grace for all the workers together
         for t in threads:
-            t.join(STOP_GRACE)  # one grace in practice: the groups were killed together
+            t.join(max(0.0, end - time.monotonic()))
         raise Stopped()
     return results
 
@@ -311,7 +315,7 @@ class _Dispatch:
         commit = result.commit
         if not commit:
             raise _Infra("coder reported ok without a commit")
-        push_branch(self.link, bead, commit)  # only ever after an ok outcome
+        push_branch(self.link, bead, commit, self.stop)  # only ever after an ok outcome
         self.sink.emit(Done(bead.id, bead.attempt, entry.model, bead.worktree.branch, commit,
                             self.batch.repo.remote))
         self.log("%s done: %s" % (bead.id, commit))

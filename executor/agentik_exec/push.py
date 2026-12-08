@@ -11,11 +11,14 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
+from typing import Optional
 
 from agentik_routing.protocol import BeadWork
 
 from .link import LinkError, RunnerLink
+from .opencode_run import run_group_rc, stopping
 from .safety import GIT_SAFE, SSH_VARS, git_child_env
 
 PUSH_TIMEOUT = 300
@@ -59,10 +62,22 @@ def _check_url(url: str) -> None:
     raise PushError("credentials url must be https:// (got a non-https url)")
 
 
-def push_branch(link: RunnerLink, bead: BeadWork, commit: str) -> None:
-    """Push `commit` to refs/heads/<bead branch> (never forced) using one-time credentials."""
+def _check_stop(stop: Optional[threading.Event]) -> None:
+    if stopping(stop):
+        raise SystemExit("executor stopping")
+
+
+def push_branch(link: RunnerLink, bead: BeadWork, commit: str,
+                stop: Optional[threading.Event] = None) -> None:
+    """Push `commit` to refs/heads/<bead branch> (never forced) using one-time credentials.
+
+    Raises SystemExit, pushing nothing, once `stop` is set or stop_runs() was called: checked
+    before the credentials are asked for and again before git push starts. git push runs in its
+    own process group (opencode_run.run_group_rc), so stop_runs() or the timeout kills it with
+    every helper it started."""
     if not isinstance(commit, str) or not _SHA.match(commit):
         raise PushError("commit must be 40 lowercase hex characters")
+    _check_stop(stop)
     try:
         data = link.credentials(bead.id, bead.attempt, "git_push")
     except LinkError as e:
@@ -118,17 +133,19 @@ def push_branch(link: RunnerLink, bead: BeadWork, commit: str) -> None:
         cmd = (["git", "--git-dir=" + repo] + GIT_SAFE
                + ["-c", "credential.helper=", "push", "--porcelain", "--",
                   url, "%s:refs/heads/%s" % (commit, bead.worktree.branch)])
+        _check_stop(stop)
+        out_path = os.path.join(tmp, "push.out")  # in the 0700 dir, removed with it
         try:
-            proc = subprocess.run(cmd, cwd=tmp, env=env,
-                                  stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                  timeout=PUSH_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            raise PushError("git push timed out after %ss" % PUSH_TIMEOUT)
+            with open(out_path, "wb") as out:
+                rc = run_group_rc(cmd, Path(tmp), env, out, "git push", PUSH_TIMEOUT)
         except OSError as e:
             raise PushError("git push could not run: %s" % redact(str(e), password, url))
-        if proc.returncode != 0:
-            detail = redact(((proc.stderr or "") + (proc.stdout or "")).strip(),
-                            password, url)[-1500:]
-            raise PushError("git push failed (exit %d): %s" % (proc.returncode, detail))
+        if rc is None:
+            raise PushError("git push timed out after %ss" % PUSH_TIMEOUT)
+        if rc != 0:
+            with open(out_path, "r", encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            detail = redact(text.strip(), password, url)[-1500:]
+            raise PushError("git push failed (exit %d): %s" % (rc, detail))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

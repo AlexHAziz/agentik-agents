@@ -8,6 +8,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -17,7 +19,7 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "routing"))
 sys.path.insert(0, os.path.join(REPO, "executor"))
 sys.path.insert(0, HERE)
-from agentik_exec import push  # noqa: E402
+from agentik_exec import opencode_run, push  # noqa: E402
 from agentik_exec.link import RunnerLink  # noqa: E402
 from agentik_exec.push import PushError, push_branch  # noqa: E402
 from agentik_exec.safety import GIT_IDENT  # noqa: E402
@@ -38,7 +40,7 @@ def ls_remote(remote, branch):
     return out
 
 
-class PushTests(unittest.TestCase):
+class PushBase(unittest.TestCase):
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
         self.addCleanup(self._td.cleanup)
@@ -75,6 +77,8 @@ class PushTests(unittest.TestCase):
     def creds(self, **kw):
         self.fake.answers["credentials"].update(kw)
 
+
+class PushTests(PushBase):
     def test_push_lands_commit_on_bead_branch(self):
         push_branch(self.link, self.bead, self.commit)
         self.assertEqual(ls_remote(self.remote, "factory/bd-1-1"), self.commit)
@@ -198,9 +202,9 @@ class PushTests(unittest.TestCase):
     def test_askpass_script_and_env(self):
         seen = {}
         real = subprocess.run
+        real_group = push.run_group_rc
 
-        def spy(cmd, **kw):
-            env = kw["env"]
+        def spy(cmd, cwd, env, out, label, timeout, **kw):  # the git push process group
             seen["env"] = dict(env)
             seen["dir"] = os.path.dirname(env["GIT_ASKPASS"])
             seen["dirmode"] = stat.S_IMODE(os.stat(seen["dir"]).st_mode)
@@ -211,18 +215,18 @@ class PushTests(unittest.TestCase):
             seen["pass"] = real([env["GIT_ASKPASS"], "Password for 'https://h': "], env=env,
                                 capture_output=True, text=True).stdout
             seen["cmd"] = cmd
-            return real(cmd, **kw)
+            return real_group(cmd, cwd, env, out, label, timeout, **kw)
 
         os.environ["SSH_AUTH_SOCK"] = "/tmp/agent"
         os.environ["GITHUB_TOKEN"] = "other"
         os.environ.update(GIT_SSL_NO_VERIFY="1", GIT_PROXY_COMMAND="/bin/x",
                           GIT_CONFIG_PARAMETERS="'http.proxy'='http://127.0.0.1:1'",
                           GIT_TRACE="1", GIT_DIR="/nowhere")
-        push.subprocess.run = spy
+        push.run_group_rc = spy
         try:
             push_branch(self.link, self.bead, self.commit)
         finally:
-            push.subprocess.run = real
+            push.run_group_rc = real_group
         self.assertEqual((seen["dirmode"], seen["mode"]), (0o700, 0o700))
         self.assertNotIn(TOKEN, seen["script"])
         self.assertEqual((seen["user"], seen["pass"]), ("x-access-token\n", TOKEN + "\n"))
@@ -244,6 +248,100 @@ class PushTests(unittest.TestCase):
         self.assertNotIn("-f", cmd)
         self.assertEqual(cmd[-1], "%s:refs/heads/factory/bd-1-1" % self.commit)
         self.assertEqual([k for k, v in env.items() if TOKEN in v], ["AGENTIK_ASKPASS_PASS"])
+
+
+def _gone(pid):
+    """True once pid is gone or a zombie nobody has reaped."""
+    try:
+        with open("/proc/%d/stat" % pid) as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except OSError:
+        return True
+
+
+class PushStopTests(PushBase):
+    """The push honours a stop and runs in its own process group (stop or timeout kill it all)."""
+
+    def askpass_dirs(self):
+        return set(Path(tempfile.gettempdir()).glob("agentik-askpass-*"))
+
+    def slow_remote(self, seconds):
+        """A pre-receive hook on the remote: records its pid, then sleeps."""
+        self.hook_pid = self.tmp / "hook.pid"
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho $$ > '%s'\nexec sleep %d\n" % (self.hook_pid, seconds))
+        hook.chmod(0o755)
+
+    def wait_for_hook(self):
+        for _ in range(200):
+            if self.hook_pid.exists() and self.hook_pid.read_text().strip():
+                return int(self.hook_pid.read_text())
+            time.sleep(0.05)
+        self.fail("the push never reached the remote hook")
+
+    def test_stop_before_credentials_asks_for_nothing(self):
+        stop = threading.Event()
+        stop.set()
+        with self.assertRaises(SystemExit):
+            push_branch(self.link, self.bead, self.commit, stop)
+        self.assertEqual(self.fake.requests, [])
+
+    def test_stop_after_credentials_pushes_nothing(self):
+        stop = threading.Event()
+        link = self.link
+
+        class Stub:
+            def credentials(self, *a):
+                answer = link.credentials(*a)
+                stop.set()
+                return answer
+        before = self.askpass_dirs()
+        with self.assertRaises(SystemExit):
+            push_branch(Stub(), self.bead, self.commit, stop)
+        self.assertIsNone(subprocess.run(
+            ["git", "rev-parse", "--verify", "-q", "refs/heads/factory/bd-1-1"],
+            cwd=str(self.remote), capture_output=True, text=True).stdout.strip() or None)
+        self.assertEqual(self.askpass_dirs() - before, set())
+
+    def test_stop_runs_kills_the_whole_push_group(self):
+        self.slow_remote(30)
+        before = self.askpass_dirs()
+        errs = []
+
+        def go():
+            try:
+                push_branch(self.link, self.bead, self.commit)
+            except BaseException as e:  # noqa: B036 - SystemExit is the point
+                errs.append(e)
+        th = threading.Thread(target=go)
+        t0 = time.monotonic()
+        th.start()
+        pid = self.wait_for_hook()
+        opencode_run.stop_runs()
+        th.join(20)
+        opencode_run.resume_runs()
+        self.assertLess(time.monotonic() - t0, 15)
+        self.assertEqual([type(e) for e in errs], [SystemExit])
+        time.sleep(0.3)
+        self.assertTrue(_gone(pid), "the remote side of the push still runs")
+        self.assertEqual(self.askpass_dirs() - before, set())
+        self.assertIsNone(subprocess.run(
+            ["git", "rev-parse", "--verify", "-q", "refs/heads/factory/bd-1-1"],
+            cwd=str(self.remote), capture_output=True, text=True).stdout.strip() or None)
+
+    def test_timeout_kills_the_whole_push_group(self):
+        self.slow_remote(30)
+        old = push.PUSH_TIMEOUT
+        push.PUSH_TIMEOUT = 1
+        self.addCleanup(setattr, push, "PUSH_TIMEOUT", old)
+        t0 = time.monotonic()
+        with self.assertRaises(PushError) as cm:
+            push_branch(self.link, self.bead, self.commit)
+        self.assertLess(time.monotonic() - t0, 15)
+        self.assertIn("timed out", str(cm.exception))
+        pid = int(self.hook_pid.read_text())
+        time.sleep(0.3)
+        self.assertTrue(_gone(pid), "the remote side of the push still runs")
 
 
 if __name__ == "__main__":

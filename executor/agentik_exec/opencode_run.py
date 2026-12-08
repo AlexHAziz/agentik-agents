@@ -50,7 +50,7 @@ GATEWAY = {"anthropic": ("anthropic", "@ai-sdk/anthropic"),
 
 _live = set()  # type: Set[subprocess.Popen]
 _live_lock = threading.Lock()
-_stopping = threading.Event()  # set by stop_runs(): no new OpenCode starts, running ones unwind
+_stopping = threading.Event()  # set by stop_runs(): no new group starts, running ones unwind
 
 
 @dataclass(frozen=True)
@@ -167,7 +167,8 @@ def _kill_group(proc: "subprocess.Popen") -> None:
 
 
 def stop_runs() -> None:
-    """Called from the dispatcher's signal handler: kill every running OpenCode group; the
+    """Called from the dispatcher's signal handler: kill every running group (OpenCode, Codex,
+    swap, git push); the
     threads running them, and any about to start one, then raise SystemExit. Call
     `resume_runs()` once they have all finished."""
     with _live_lock:
@@ -186,7 +187,14 @@ def run_group(argv: List[str], cwd: Path, env: Dict[str, str], out: Any, label: 
     """Run argv in its own process group, stdout (and by default stderr) to the open binary
     file `out`; True when it exits 0 in time. The group is always killed afterwards, also when
     SystemExit or KeyboardInterrupt unwinds us, or stop_runs() is called from another thread
-    (then SystemExit is raised here too). Shared by the OpenCode and Codex adapters."""
+    (then SystemExit is raised here too). Shared by the OpenCode, Codex and swap runs."""
+    return run_group_rc(argv, cwd, env, out, label, timeout, err) == 0
+
+
+def run_group_rc(argv: List[str], cwd: Path, env: Dict[str, str], out: Any, label: str,
+                 timeout: float, err: Any = subprocess.STDOUT) -> Optional[int]:
+    """run_group, but the exit status: None when it timed out. Used by the push too, so a stop
+    or a timeout kills git and every helper it started (git-remote-https holds the token)."""
     with _live_lock:
         if _stopping.is_set():
             raise SystemExit("executor stopping")
@@ -195,11 +203,11 @@ def run_group(argv: List[str], cwd: Path, env: Dict[str, str], out: Any, label: 
         _live.add(proc)
     try:
         try:
-            ok = proc.wait(timeout=timeout) == 0
+            rc = proc.wait(timeout=timeout)  # type: Optional[int]
         except subprocess.TimeoutExpired:
             out.write(("\n[agentik] %s timed out\n" % label).encode("utf-8"))
             out.flush()
-            ok = False
+            rc = None
     finally:
         _kill_group(proc)  # no backgrounded child may keep writing
         proc.wait()
@@ -207,7 +215,12 @@ def run_group(argv: List[str], cwd: Path, env: Dict[str, str], out: Any, label: 
             _live.discard(proc)
     if _stopping.is_set():  # killed by stop_runs(): unwind, do not fail the run
         raise SystemExit("executor stopping")
-    return ok
+    return rc
+
+
+def stopping(stop: Optional[threading.Event] = None) -> bool:
+    """True once stop_runs() was called or `stop` is set."""
+    return _stopping.is_set() or (stop is not None and stop.is_set())
 
 
 def _run_opencode(opencode: str, model_id: str, prompt: str, cwd: Path, env: Dict[str, str],

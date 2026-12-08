@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from collections import namedtuple
@@ -189,7 +190,7 @@ class DispatchBase(unittest.TestCase):
 
     def run_cli(self, batch, opencode_plan=None, codex_plan=None, loaded=None, creds=None,
                 kill_runner_after=None, difficulty_reply=None, chat_reply=None,
-                term_after=None):
+                term_after=None, term_on=None):
         self.plan_path.write_text(json.dumps(opencode_plan or {}))
         self.codex_plan.write_text(json.dumps(codex_plan or {}))
         if loaded:
@@ -220,6 +221,13 @@ class DispatchBase(unittest.TestCase):
             if term_after is not None:
                 self._wait_for_opencode(proc)
                 time.sleep(term_after)
+                proc.send_signal(signal.SIGTERM)
+            if term_on is not None:  # SIGTERM once the file exists
+                deadline = time.monotonic() + 60
+                while not term_on.exists() and proc.poll() is None \
+                        and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(term_on.exists(), "never reached %s" % term_on)
                 proc.send_signal(signal.SIGTERM)
             return self._finish(proc)
 
@@ -441,6 +449,42 @@ class DispatchTests(DispatchBase):
         self.assertEqual(out.code, 143, out.stderr)
         self.assertFalse(any(type(e).__name__ == "BatchEnd" for e in out.events))
         self.assertFalse(self.fake_opencode_still_running())
+
+    def test_sigterm_during_push_leaves_nothing_on_the_remote(self):
+        marker = self.tmp / "hook.pid"
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho $$ > '%s'\nexec sleep 3\n" % marker)
+        hook.chmod(0o755)
+        askpass_before = set(Path(tempfile.gettempdir()).glob("agentik-askpass-*"))
+        out = self.run_cli(self.batch([self.code_bead("bd-20", files=["a"])], menu=[QWEN_CODER]),
+                           opencode_plan={"edits": {"a": "x"}}, loaded="qwen3-coder",
+                           term_on=marker)
+        self.assertEqual(out.code, 143, out.stderr)
+        self.assertEqual(self.kinds(out), ["Started"])
+        pid = int(marker.read_text())
+        deadline = time.monotonic() + 8  # past the hook's sleep: a surviving push would land
+        while time.monotonic() < deadline and _alive(pid):
+            time.sleep(0.1)
+        time.sleep(1)
+        self.assertFalse(_alive(pid), "the push outlived the executor")
+        self.assertIsNone(ls_remote(self.remote, "factory/bd-20-1"))
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob("agentik-askpass-*"))
+                         - askpass_before, set())
+
+
+class EachTests(unittest.TestCase):
+    def test_stop_grace_is_one_deadline_for_all_workers(self):
+        from agentik_exec import dispatch as dmod
+        old = dmod.STOP_GRACE
+        dmod.STOP_GRACE = 0.5
+        self.addCleanup(setattr, dmod, "STOP_GRACE", old)
+        stop = threading.Event()
+        threading.Timer(0.2, stop.set).start()
+        t0 = time.monotonic()
+        with self.assertRaises(dmod.Stopped):
+            dmod._each(list(range(4)), lambda i: time.sleep(10), 4, stop)
+        # four stuck workers: one 0.5 s grace in all, not 0.5 s each
+        self.assertLess(time.monotonic() - t0, 1.5)
 
 
 if __name__ == "__main__":
