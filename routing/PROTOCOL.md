@@ -108,3 +108,11 @@ Examples:
 Every response is `{"type": "response", "ok": true|false, "data": {...}, "error": null|<text>}`.
 `error` is `null` exactly when `ok` is true. The runner refuses requests for a bead or attempt
 that isn't in a live batch.
+
+## Context keys
+
+The runner fills each bead's `context` object. Agentik reads these keys:
+
+- code and fix beads: `files` (list of allowed paths), `run` (list of check commands), `plan_excerpt` (str), `base_sha` (40 hex);
+- fix beads also: `findings` (list of Finding objects);
+- review beads: `base_sha`, `files`, `run`.
