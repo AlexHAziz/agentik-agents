@@ -4,12 +4,14 @@
     python3 tests/test_exec_opencode.py [Class]
 """
 import contextlib
+import dataclasses
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 
@@ -157,6 +159,15 @@ class RunTests(unittest.TestCase):
                          GIT_IDENT[3].split("=", 1)[1])
         self.assertEqual(r.reason, "")
         self.assertTrue(r.log_path.exists())
+
+    def test_context_as_parsed_from_a_batch_is_accepted(self):
+        # batch_from_json freezes context: lists arrive as tuples, objects as mapping proxies
+        self.plan(edits={"hello.py": "print('hi')\n"})
+        b = self.bead(files=["hello.py"])
+        b = dataclasses.replace(b, context=types.MappingProxyType(
+            {"files": ("hello.py",), "run": ("make test",), "base_sha": self.base}))
+        r = run_coder(self.cfg, b, QWEN_CODER, None)
+        self.assertEqual((r.outcome, r.changed), ("ok", ("hello.py",)), r.reason)
 
     def test_command_and_prompt(self):
         self.plan(edits={"hello.py": "x\n"})

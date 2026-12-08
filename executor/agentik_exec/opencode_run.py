@@ -241,7 +241,8 @@ def run_coding(cfg: ExecConfig, bead: BeadWork, home_name: str,
     files = bead.context.get("files")
     if not isinstance(base_sha, str) or not _SHA.fullmatch(base_sha):
         return done("run_failed", "context.base_sha must be 40 hex characters")
-    if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+    # A parsed batch's context is frozen: its lists are tuples.
+    if not isinstance(files, (list, tuple)) or not all(isinstance(f, str) for f in files):
         return done("run_failed", "context.files must be a list of strings")
 
     guard = None  # type: Optional[ConfigGuard]
@@ -255,7 +256,7 @@ def run_coding(cfg: ExecConfig, bead: BeadWork, home_name: str,
         if failure is not None:
             return done("run_failed", failure)
         outcome, commit, changed, reason = fold_and_commit(
-            wt, branch, base_sha, files,
+            wt, branch, base_sha, list(files),
             "agentik: %s (attempt %d)" % (bead.id, bead.attempt))
         return done(outcome, reason, commit, changed)
     except BaseException as exc:

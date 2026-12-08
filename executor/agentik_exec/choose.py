@@ -4,7 +4,7 @@ The executor picks only from `bead.menu`. It never downgrades to fit a cap: an o
 returned with a `budget` failure so the runner can approve it later.
 """
 from dataclasses import dataclass
-from typing import Callable, Optional, Sequence
+from typing import Callable, Mapping, Optional, Sequence
 
 from agentik_routing import skills
 from agentik_routing.menu import MenuEntry
@@ -90,7 +90,8 @@ def choose_coder(bead: BeadWork, difficulty: int) -> Choice:
         return Choice(current, difficulty, _failed(
             bead, "give_up", "%s is the strongest model on the menu and failed twice" % current.model))
     findings = bead.context.get("findings") or ()
-    severities = tuple(str(f.get("severity", "")) for f in findings if isinstance(f, dict))
+    # A parsed batch's context is frozen: each finding is a mapping proxy, not a dict.
+    severities = tuple(str(f.get("severity", "")) for f in findings if isinstance(f, Mapping))
     pool = _pool_from_menu(bead)
     decision = _CLIMBER.decide(pool, current.rung_id, ReviewEvent("failed_round", severities, difficulty))
     rung = _CLIMBER.next_rung(pool, current.rung_id, decision)

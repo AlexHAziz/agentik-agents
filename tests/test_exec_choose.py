@@ -5,6 +5,7 @@
 """
 import os
 import sys
+import types
 import unittest
 
 sys.dont_write_bytecode = True
@@ -67,6 +68,14 @@ class ChooseTests(unittest.TestCase):
                  prior=[("claude-haiku-5-5", "failed_round")],
                  findings=[{"severity": "important", "file": "a.py", "line": 1, "message": "x"}])
         self.assertEqual(choose_coder(b, 3).entry.model, "claude-sonnet-5-5")
+
+    def test_fix_bead_reads_findings_as_parsed_from_a_batch(self):
+        # batch_from_json freezes context: each finding arrives as a mapping proxy
+        finding = types.MappingProxyType({"severity": "critical", "file": "a.py", "line": 1,
+                                          "message": "x"})
+        b = bead(kind="fix", menu=[HAIKU, SONNET, OPUS],
+                 prior=[("claude-haiku-5-5", "failed_round")], findings=(finding,))
+        self.assertEqual(choose_coder(b, 5).entry.model, "claude-opus-5-5")  # climbs two
 
     def test_fix_bead_gives_up_on_top_after_two_failures(self):
         b = bead(kind="fix", menu=[HAIKU, OPUS],
