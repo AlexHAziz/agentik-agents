@@ -17,6 +17,7 @@ per-bead token; no real key is ever in the agent's environment.
 """
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -34,6 +35,7 @@ from .safety import (GIT_IDENT, GIT_SAFE, TAMPERED, ConfigGuard, agent_env,  # n
 
 OPENCODE_TIMEOUT = 3600
 MAX_PROMPT_CHARS = 100000
+_SHA = re.compile(r"[0-9a-f]{40}")
 LOCAL_CONTEXT = 32768
 KEYED_CONTEXT = 200000
 # Never committed even if OpenCode leaves them behind.
@@ -181,7 +183,7 @@ def fold_and_commit(wt: Path, branch: str, base_sha: str, allowed: List[str],
     _git(wt, "reset", "-q", "--soft", base_sha)
     _git(wt, "add", "-A", "--", ".", *EXCLUDE)
     changed = tuple(p for p in _git(wt, "diff", "--cached", "--name-only", "--no-renames", "-z",
-                                    base_sha).stdout.split("\0") if p)
+                                    base_sha, "--").stdout.split("\0") if p)
     if not changed:
         return "empty_diff", None, (), "no changes"
     outside = [p for p in changed if p not in set(allowed)]
@@ -222,14 +224,19 @@ def run_coder(cfg: ExecConfig, bead: BeadWork, entry: MenuEntry,
             note("%s: %s" % (outcome, reason))
         return CodeResult(outcome, commit, changed, log_path, reason)
 
+    base_sha = bead.context.get("base_sha")
+    files = bead.context.get("files")
+    if not isinstance(base_sha, str) or not _SHA.fullmatch(base_sha):
+        return done("run_failed", "context.base_sha must be 40 hex characters")
+    if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+        return done("run_failed", "context.files must be a list of strings")
+
     guard = None  # type: Optional[ConfigGuard]
     try:
         config = build_config(entry, broker)
         guard = ConfigGuard(wt)
         env = agent_env(home, attempt_dir, config)
         ran = _run_opencode(cfg.opencode, config["model"], build_prompt(bead), wt, env, log_path)
-        if broker is not None:
-            _redact(log_path, broker.token)
         tampered = guard.changed()
         if tampered:
             # Restore nothing and run no more git here: a planted config would run in it.
@@ -237,7 +244,7 @@ def run_coder(cfg: ExecConfig, bead: BeadWork, entry: MenuEntry,
         if not ran:
             return done("run_failed", "opencode failed or timed out")
         outcome, commit, changed, reason = fold_and_commit(
-            wt, branch, str(bead.context["base_sha"]), list(bead.context.get("files") or []),
+            wt, branch, base_sha, files,
             "agentik: %s (attempt %d)" % (bead.id, bead.attempt))
         return done(outcome, reason, commit, changed)
     except BaseException as exc:
@@ -254,4 +261,6 @@ def run_coder(cfg: ExecConfig, bead: BeadWork, entry: MenuEntry,
         return CodeResult(TAMPERED if tampered else "run_failed", None, (), log_path,
                           "unexpected %s" % type(exc).__name__)
     finally:
+        if broker is not None:  # every exit, including a stop: the agent may have echoed it
+            _redact(log_path, broker.token)
         shutil.rmtree(str(attempt_dir), ignore_errors=True)

@@ -276,6 +276,49 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(errs), 1)
         self.assertEqual([p.name for p in self.homes() if p.name != "config"], [])
 
+    def test_token_redacted_from_log_when_stopped(self):
+        self.plan(edits={"a": "x"}, sleep=30, print_env="OPENCODE_CONFIG_CONTENT")
+        import threading
+        errs = []
+
+        def go():
+            try:
+                run_coder(self.cfg, self.bead(files=["a"]), SONNET,
+                          BrokerAccess("http://127.0.0.1:1", "tok-secret"))
+            except SystemExit as e:
+                errs.append(e)
+        th = threading.Thread(target=go)
+        th.start()
+        log = self.cfg.log_dir / "bd-1-1.log"
+        for _ in range(100):
+            if opencode_run._live and log.exists() and "tok-secret" in log.read_text():
+                break
+            time.sleep(0.05)
+        opencode_run.stop_runs()
+        th.join(20)
+        opencode_run.resume_runs()
+        self.assertEqual(len(errs), 1)
+        self.assertNotIn("tok-secret", log.read_text())
+
+    def test_bad_base_sha_or_files_fail_before_opencode_runs(self):
+        for ctx in ({"base_sha": "--output=/tmp/x"}, {"base_sha": "abc"}, {"base_sha": None},
+                    {"files": "a"}, {"files": [1]}, {"files": None}):
+            self.plan(edits={"a": "x"})
+            b = self.bead(files=["a"])
+            context = dict(b.context)
+            context.update(ctx)
+            b = BeadWork(b.id, b.attempt, b.kind, b.task, context, b.worktree, b.menu, None, (),
+                         None)
+            r = run_coder(self.cfg, b, QWEN_CODER, None)
+            self.assertEqual(r.outcome, "run_failed", ctx)
+            self.assertTrue(r.reason, ctx)
+            self.assertFalse(self.record.exists(), ctx)
+        b = self.bead(files=["a"])
+        context = {k: v for k, v in b.context.items() if k != "base_sha"}
+        b = BeadWork(b.id, b.attempt, b.kind, b.task, context, b.worktree, b.menu, None, (), None)
+        self.assertEqual(run_coder(self.cfg, b, QWEN_CODER, None).outcome, "run_failed")
+        self.assertFalse(self.record.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
