@@ -30,6 +30,8 @@ class Settings:
     cloud_enabled: bool = False
     approved_paid_models: FrozenSet[str] = frozenset()
     snapshot_push: bool = False
+    disabled_models: FrozenSet[str] = frozenset()
+    ask_above_usd: float = 5.0
 
 
 def settings_path() -> Path:
@@ -68,11 +70,18 @@ def _parse(data: bytes) -> Settings:
             if not isinstance(doc[k], bool):
                 raise SettingsError("%s must be true or false" % k)
             kw[k] = doc[k]
-    if "approved_paid_models" in doc:
-        v = doc["approved_paid_models"]
-        if not isinstance(v, list) or not all(isinstance(m, str) and m for m in v):
-            raise SettingsError("approved_paid_models must be a list of model names")
-        kw["approved_paid_models"] = frozenset(v)
+    for k in ("approved_paid_models", "disabled_models"):
+        if k in doc:
+            v = doc[k]
+            if not isinstance(v, list) or not all(isinstance(m, str) and m for m in v):
+                raise SettingsError("%s must be a list of model names" % k)
+            kw[k] = frozenset(v)
+    if "ask_above_usd" in doc:
+        v = doc["ask_above_usd"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0 \
+                or v == float("inf"):
+            raise SettingsError("ask_above_usd must be a finite number > 0")
+        kw["ask_above_usd"] = float(v)
     return Settings(**kw)
 
 
@@ -116,6 +125,8 @@ def save_settings(path: Path, s: Settings) -> None:
         "cloud_enabled": s.cloud_enabled,
         "approved_paid_models": sorted(s.approved_paid_models),
         "snapshot_push": s.snapshot_push,
+        "disabled_models": sorted(s.disabled_models),
+        "ask_above_usd": s.ask_above_usd,
     }
     data = (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
     _parse(data)  # never write a file the loader would reject

@@ -1,4 +1,4 @@
-"""CLI: python3 -m agentik_routing settings show|set KEY VALUE|accept"""
+"""CLI: python3 -m agentik_routing settings show|set KEY VALUE|disable MODEL|enable MODEL|accept"""
 import dataclasses
 import json
 import sys
@@ -8,17 +8,19 @@ from typing import List
 from .settings import (Settings, SettingsError, accept_settings, load_settings,
                        save_settings, settings_path)
 
-USAGE = ("usage: agentik_routing settings show | set KEY VALUE | accept"
+USAGE = ("usage: agentik_routing settings show | set KEY VALUE | disable MODEL"
+         " | enable MODEL | accept"
          " | snapshot --repo PATH [--db PATH] [--pool NAME] [--push]")
-KEYS = ("paid_budget_usd", "cloud_enabled", "approved_paid_models", "snapshot_push")
+KEYS = ("paid_budget_usd", "cloud_enabled", "approved_paid_models", "snapshot_push",
+        "disabled_models", "ask_above_usd")
 
 
 def _coerce(key: str, value: str):
-    if key == "paid_budget_usd":
+    if key in ("paid_budget_usd", "ask_above_usd"):
         try:
             return float(value)
         except ValueError:
-            raise SettingsError("paid_budget_usd must be a number")
+            raise SettingsError("%s must be a number" % key)
     if key in ("cloud_enabled", "snapshot_push"):
         if value not in ("true", "false"):
             raise SettingsError("%s must be true or false" % key)
@@ -29,6 +31,7 @@ def _coerce(key: str, value: str):
 def _as_json(s: Settings) -> str:
     d = dataclasses.asdict(s)
     d["approved_paid_models"] = sorted(s.approved_paid_models)
+    d["disabled_models"] = sorted(s.disabled_models)
     return json.dumps(d, indent=2, sort_keys=True)
 
 
@@ -43,6 +46,11 @@ def _run(argv: List[str]) -> int:
             raise SettingsError("unknown key %s (one of: %s)" % (argv[2], ", ".join(KEYS)))
         s = dataclasses.replace(load_settings(path), **{argv[2]: _coerce(argv[2], argv[3])})
         save_settings(path, s)
+    elif cmd in ("disable", "enable") and len(argv) == 3 and argv[2].strip():
+        s = load_settings(path)
+        model = argv[2].strip()
+        off = s.disabled_models | {model} if cmd == "disable" else s.disabled_models - {model}
+        save_settings(path, dataclasses.replace(s, disabled_models=frozenset(off)))
     elif cmd == "accept" and len(argv) == 2:
         accept_settings(path)
     else:
