@@ -339,6 +339,16 @@ class DispatchTests(DispatchBase):
         self.assertIn("branch", out.events[0].reason)
         self.assertIsNone(self._record())  # the coder never ran
 
+    def test_unknown_base_sha_fails_infra_before_the_coder_runs(self):
+        b = self.code_bead("bd-21", files=["a"])
+        b["context"]["base_sha"] = "f" * 40
+        out = self.run_cli(self.batch([b], menu=[QWEN_CODER]),
+                           opencode_plan={"edits": {"a": "x"}}, loaded="qwen3-coder")
+        self.assertEqual([(type(e).__name__, getattr(e, "kind", None)) for e in out.events],
+                         [("Failed", "infra"), ("BatchEnd", None)])
+        self.assertEqual(out.events[0].reason, "base_sha not in clone")
+        self.assertIsNone(self._record())  # the coder never ran
+
     def test_socket_gone_mid_batch_fails_infra_and_still_ends(self):
         out = self.run_cli(self.batch([self.code_bead("bd-5", files=["a"])], menu=[SONNET],
                                       cap=5),

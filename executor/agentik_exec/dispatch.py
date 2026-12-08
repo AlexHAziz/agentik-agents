@@ -22,6 +22,7 @@ A `failed` reason is one short line: the exception type or outcome and a short m
 token, a URL with userinfo or raw subprocess output. Push detail goes to the bead's log file.
 """
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -44,6 +45,7 @@ from .push import PushError, push_branch, redact
 from .safety import GIT_SAFE, TAMPERED, git_child_env
 from .swaps import SwapError, ensure_loaded, is_loaded, order_for_swaps
 
+_SHA = re.compile(r"[0-9a-f]{40}")
 ASSESS_TIMEOUT = 300  # an assessment is advisory: a slow one falls back rather than waits
 REASON_MAX = 300
 STOP_GRACE = 5.0  # after a stop, how long the workers get to unwind (log redaction, cleanup)
@@ -224,20 +226,33 @@ class _Dispatch:
 
     # -- phase 1 --------------------------------------------------------------------------
     def check_worktree(self, bead: BeadWork) -> None:
+        """The worktree exists and is on the bead's branch; for code and fix beads with a
+        well-formed base_sha, that commit is in the clone (a malformed one is the coder
+        adapter's run_failed)."""
         wt, branch = Path(bead.worktree.path), bead.worktree.branch
         if not wt.is_dir():
             raise _Infra("worktree %s is missing" % wt)
-        try:
-            cp = subprocess.run(["git"] + GIT_SAFE + ["branch", "--show-current"], cwd=str(wt),
-                                capture_output=True, text=True, errors="replace", timeout=60,
-                                stdin=subprocess.DEVNULL, env=git_child_env())
-        except (OSError, subprocess.SubprocessError) as e:
-            raise _Infra("cannot read the worktree's branch (%s)" % type(e).__name__)
+
+        def git(*args: str, what: str) -> "subprocess.CompletedProcess[str]":
+            try:
+                return subprocess.run(["git"] + GIT_SAFE + list(args), cwd=str(wt),
+                                      capture_output=True, text=True, errors="replace",
+                                      timeout=60, stdin=subprocess.DEVNULL, env=git_child_env())
+            except (OSError, subprocess.SubprocessError) as e:
+                raise _Infra("cannot read the worktree's %s (%s)" % (what, type(e).__name__))
+
+        cp = git("branch", "--show-current", what="branch")
         if cp.returncode != 0:
             raise _Infra("worktree %s is not a git checkout" % wt)
         current = cp.stdout.strip()
         if current != branch:
             raise _Infra("worktree is on branch %r, not %s" % (current[:100], branch))
+        base_sha = bead.context.get("base_sha")
+        if bead.kind in ("code", "fix") and isinstance(base_sha, str) \
+                and _SHA.fullmatch(base_sha):
+            if git("cat-file", "-e", "--end-of-options", base_sha + "^{commit}",
+                   what="base_sha").returncode != 0:
+                raise _Infra("base_sha not in clone")
 
     def assess_chat(self, bead: BeadWork) -> Optional[Callable[[str, str], str]]:
         """The assessment chat on the cheapest entry, or None for the fallback rule."""

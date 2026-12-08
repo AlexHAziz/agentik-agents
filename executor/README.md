@@ -63,7 +63,8 @@ Example:
 1. Reads `machine_state` once to learn which local model each server has loaded (if the runner
    cannot answer, no swap ordering is applied).
 2. Prepares every bead, at most `parallel` at a time: the worktree must exist and be on the
-   bead's branch, else `failed` (`infra`). Code and fix beads are assessed for difficulty by
+   bead's branch, and a code or fix bead's `base_sha` must be in the clone, else `failed`
+   (`infra`). Code and fix beads are assessed for difficulty by
    chat on the cheapest menu entry, but only if that entry is a local model already loaded or
    a keyed model (via the broker); otherwise, or on any error, the router's fallback rule
    gives the difficulty. Then the coder or reviewer is chosen; `budget`, `no_model` and
