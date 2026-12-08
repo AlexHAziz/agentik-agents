@@ -3,9 +3,11 @@
     with FakeRunner({"budget": {...}}, refuse={"credentials": "no such bead"}) as fr:
         fr.path, fr.requests, fr.answers (live dict), fr.refuse (live dict), fr.stop()
 
-An answer value may be a callable, called per request, to give a live answer.
+An answer value may be a callable, called per request, to give a live answer; a callable
+that takes one argument is given the parsed request (so `credentials` can answer by `need`).
 `stall=True` reads the request and never answers.
 """
+import inspect
 import os
 import shutil
 import socket
@@ -93,7 +95,9 @@ class FakeRunner:
                 resp = Response(False, {}, self.refuse[name])
             elif name in self.answers:
                 ans = self.answers[name]
-                resp = Response(True, ans() if callable(ans) else ans, None)
+                if callable(ans):
+                    ans = ans(req) if inspect.signature(ans).parameters else ans()
+                resp = Response(True, ans, None)
             else:
                 resp = Response(False, {}, "fake runner has no answer for %s" % name)
             conn.sendall((response_to_line(resp) + "\n").encode("utf-8"))

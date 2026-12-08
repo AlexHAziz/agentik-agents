@@ -13,15 +13,19 @@ from the menu each bead carries, runs coders and reviewers, pushes, and reports 
 
 ## Invocation
 
-    agentik dispatch --batch <file> --socket <path>
+    agentik dispatch --batch <file> --socket <path> [--config <file>]
 
 - **`--batch`:** a JSON file holding one `batch` message, written by the runner.
 - **`--socket`:** a Unix socket served by the runner, readable only by the operator's user.
   Agentik sends one request line and reads one response line.
+- **`--config`:** optional executor settings (tool paths, swap commands, state directories);
+  see `executor/README.md`.
 - **stdout:** events, one JSON line each, in the order they happen.
 - **stderr:** free text for logs. The runner never parses it.
 - **Exit code:**
   - 0 means `batch_end` was sent.
+  - 2 means the batch file or the config was refused; nothing was written to stdout.
+  - 143 means Agentik was stopped by SIGTERM: it killed its coders and sent no `batch_end`.
   - Any other exit makes the runner treat every bead without a terminal event (`done`, `failed`,
     or a verdict for each review role) as `failed` with kind `infra`.
 
@@ -113,6 +117,25 @@ Examples:
 A model counts as loaded when it is in `loaded` of the server whose `endpoint` equals the menu
 entry's `endpoint` and that server's `up` is true. `hosts` fields are present only where the OS
 reports them.
+
+### credentials data
+
+For `"need": "model"`, the broker root (no `/v1`; Agentik appends `/v1` itself) and a token
+scoped to this bead, attempt and menu:
+
+    {"base_url": "http://127.0.0.1:47001", "token": "<per-attempt broker token>"}
+
+For `"need": "git_push"`, short-lived push access for the bead's branch. `url` is a plain
+`https://` URL without userinfo; the username and password reach only the one `git push`
+process, through a throwaway askpass helper:
+
+    {"url": "https://git.example.invalid/owner/repo.git", "username": "x-access-token",
+     "password": "<short-lived push token>"}
+
+Agentik asks for model credentials only for `anthropic` and `openai` entries (never for Codex,
+which runs under the operator's own sign-in) and never holds an API key itself. A token never
+appears in an event, a log line, a file in the worktree, or a coder's environment other than
+the broker token in OpenCode's inline config.
 
 Every response is `{"type": "response", "ok": true|false, "data": {...}, "error": null|<text>}`.
 `error` is `null` exactly when `ok` is true. The runner refuses requests for a bead or attempt

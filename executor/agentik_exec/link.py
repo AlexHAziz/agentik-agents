@@ -59,9 +59,23 @@ class EventSink:
     def __init__(self, stream: TextIO):
         self._stream = stream
         self._lock = threading.Lock()
+        self._closed = False
 
-    def emit(self, event: Any) -> None:
+    def emit(self, event: Any) -> bool:
+        """Write one event line; False (and nothing written) once the sink is closed."""
         line = event_to_line(event) + "\n"
         with self._lock:
+            if self._closed:
+                return False
             self._stream.write(line)
             self._stream.flush()
+            return True
+
+    def close(self) -> None:
+        """Drop every later event. Takes no lock, so a signal handler may call it."""
+        self._closed = True
+
+    def drain(self, timeout: float) -> None:
+        """Wait up to `timeout` seconds for a line being written by another thread to finish."""
+        if self._lock.acquire(timeout=timeout):
+            self._lock.release()

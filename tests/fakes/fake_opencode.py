@@ -4,7 +4,8 @@
 Plan keys (all optional): edits {path: text}, commit_messages [str], switch_branch str,
 git_config {key: value}, exit_code int, sleep seconds, spawn_sleep seconds (a backgrounded
 child that outlives the parent unless its group is killed; its pid goes to FAKE_OPENCODE_CHILD).
-print_env NAME echoes that env var to stdout first. argv and env are recorded as JSON to FAKE_OPENCODE_RECORD.
+print_env NAME echoes that env var to stdout first. argv, env, cwd and pid are recorded as JSON to
+FAKE_OPENCODE_RECORD.
 """
 import json
 import os
@@ -24,7 +25,8 @@ def main():
     rec = os.environ.get("FAKE_OPENCODE_RECORD")
     if rec:
         with open(rec, "w") as fh:
-            json.dump({"argv": sys.argv, "env": dict(os.environ), "cwd": os.getcwd()}, fh)
+            json.dump({"argv": sys.argv, "env": dict(os.environ), "cwd": os.getcwd(),
+                       "pid": os.getpid()}, fh)
     if plan.get("print_env"):
         print(os.environ.get(plan["print_env"], ""), flush=True)
     for key, val in (plan.get("git_config") or {}).items():
