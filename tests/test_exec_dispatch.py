@@ -399,6 +399,31 @@ class DispatchTests(DispatchBase):
         # only the loaded model was asked to assess; the other bead used the fallback rule
         self.assertEqual([r.json["model"] for r in self.chat.requests], ["qwen3-coder"])
 
+    def test_parallel_runs_same_model_together_and_swaps_only_after_they_finish(self):
+        beads = []
+        for bead_id, entry in (("bd-17", QWEN_CODER), ("bd-18", QWEN_GENERAL),
+                               ("bd-19", QWEN_CODER)):
+            b = self.code_bead(bead_id, files=["a"])
+            b["_menu"] = [entry]
+            beads.append(b)
+        out = self.run_cli(self.batch(beads, parallel=2),
+                           opencode_plan={"edits": {"a": "x"}, "sleep": 1},
+                           loaded="qwen3-coder")
+        seq = [(type(e).__name__, getattr(e, "bead", None)) for e in out.events]
+        self.assertEqual(sorted(seq), sorted([
+            ("Started", "bd-17"), ("Started", "bd-19"), ("Done", "bd-17"), ("Done", "bd-19"),
+            ("Started", "bd-18"), ("Swapped", None), ("Done", "bd-18"), ("BatchEnd", None)]),
+            out.stderr)
+        # both beads on the loaded model ran at once: two starts before either finished
+        self.assertEqual({b for k, b in seq[:2]}, {"bd-17", "bd-19"})
+        self.assertEqual([k for k, _ in seq[:2]], ["Started", "Started"])
+        # the other model's bead started, and the swap happened, only after both were done
+        last_x_done = max(seq.index(("Done", "bd-17")), seq.index(("Done", "bd-19")))
+        self.assertGreater(seq.index(("Started", "bd-18")), last_x_done)
+        self.assertGreater(seq.index(("Swapped", None)), last_x_done)
+        self.assertEqual(self.swap_log.read_text().split(), ["qwen36-35b"])
+        self.assertEqual(out.events[-1].summary, "3 beads, 0 failed")
+
     def test_bad_batch_exits_2_with_no_stdout(self):
         out = self.run_cli_raw('{"protocol": 1, "type": "batch"}')
         self.assertEqual((out.code, out.stdout), (2, ""))
