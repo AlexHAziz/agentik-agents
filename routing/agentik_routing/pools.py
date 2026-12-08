@@ -13,8 +13,13 @@ from typing import Any, List, Mapping, Optional, Tuple
 
 from .settings import Settings
 
-RUNTIMES = ("opencode", "claude-code")
+RUNTIMES = ("opencode", "claude-code", "codex")
 CLAUDE_LEVELS = ("low", "medium", "high", "max")
+CODEX_EFFORTS = ("low", "medium", "high")
+PROVIDERS = ("local", "anthropic", "openai", "codex")
+KEYED_PROVIDERS = ("anthropic", "openai")
+PRICE_KEYS = ("input_usd_per_mtok", "output_usd_per_mtok")
+CLOUD_UNIT = "usd-per-attempt"
 
 
 class PoolError(ValueError):
@@ -37,15 +42,20 @@ class Rung:
     cost: float
     cost_source: str
     cost_updated_at: Optional[str]
+    provider: str = "local"
+    prices: Optional[Mapping[str, float]] = None
 
     def __post_init__(self) -> None:
         # Read-only once built, so a skill script cannot change it after the guard has checked it.
         if isinstance(self.effort, Mapping):
             object.__setattr__(self, "effort", types.MappingProxyType(dict(self.effort)))
+        if isinstance(self.prices, Mapping):
+            object.__setattr__(self, "prices", types.MappingProxyType(dict(self.prices)))
 
     def _key(self) -> Tuple:
+        prices = _effort_key(self.prices) if self.prices is not None else None
         return (self.id, self.model, self.runtime, _effort_key(self.effort), self.capability,
-                self.cost, self.cost_source, self.cost_updated_at)
+                self.cost, self.cost_source, self.cost_updated_at, self.provider, prices)
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, Rung) and self._key() == other._key()
@@ -97,10 +107,23 @@ def pool_from_json(data: Mapping) -> Pool:
                 raise PoolError("rung %d is missing %r" % (i, f))
         if not isinstance(raw["effort"], Mapping):
             raise PoolError("rung %d effort must be a JSON object" % i)
+        prices = raw.get("prices")
+        if prices is not None and not isinstance(prices, Mapping):
+            raise PoolError("rung %d prices must be a JSON object" % i)
         rungs.append(Rung(raw["id"], raw["model"], raw["runtime"], dict(raw["effort"]),
                           raw["capability"], raw["cost"], raw["cost_source"],
-                          raw["cost_updated_at"]))
+                          raw["cost_updated_at"], raw.get("provider", "local"),
+                          dict(prices) if prices is not None else None))
     return Pool(data["name"], data["unit"], data["cloud"], tuple(rungs))
+
+
+def _rung_to_json(r: Rung) -> dict:
+    d = {f: (dict(getattr(r, f)) if f == "effort" else getattr(r, f)) for f in _RUNG_FIELDS}
+    if r.provider != "local":
+        d["provider"] = r.provider
+    if r.prices is not None:
+        d["prices"] = dict(r.prices)
+    return d
 
 
 def pool_to_json(pool: Pool) -> dict:
@@ -108,8 +131,7 @@ def pool_to_json(pool: Pool) -> dict:
         "name": pool.name,
         "unit": pool.unit,
         "cloud": pool.cloud,
-        "rungs": [{f: (dict(getattr(r, f)) if f == "effort" else getattr(r, f))
-                   for f in _RUNG_FIELDS} for r in pool.rungs],
+        "rungs": [_rung_to_json(r) for r in pool.rungs],
     }
 
 
@@ -148,7 +170,34 @@ def _effort_problems(label: str, runtime: Any, effort: Any) -> List[str]:
             return ["%s: bad effort key %s for claude-code" % (label, ", ".join(extra))]
         if effort.get("level") not in CLAUDE_LEVELS:
             return ["%s: effort level must be one of %s" % (label, ", ".join(CLAUDE_LEVELS))]
+    elif runtime == "codex":
+        extra = sorted(keys - {"reasoning"})
+        if extra:
+            return ["%s: bad effort key %s for codex" % (label, ", ".join(extra))]
+        if effort.get("reasoning") not in CODEX_EFFORTS:
+            return ["%s: effort reasoning must be one of %s"
+                    % (label, ", ".join(CODEX_EFFORTS))]
     return []
+
+
+def _provider_problems(label: str, pool_cloud: Any, r: Rung) -> List[str]:
+    p = r.provider
+    if p not in PROVIDERS:
+        return ["%s: unknown provider %r (want one of %s)" % (label, p, ", ".join(PROVIDERS))]
+    problems = []  # type: List[str]
+    if pool_cloud is not True and p != "local":
+        problems.append("%s: a local pool may hold only local providers, not %r" % (label, p))
+    if (p == "codex") != (r.runtime == "codex"):
+        problems.append("%s: provider codex goes with runtime codex only" % label)
+    if p in KEYED_PROVIDERS:
+        if r.runtime != "opencode":
+            problems.append("%s: provider %s needs runtime opencode" % (label, p))
+        pr = r.prices
+        if not isinstance(pr, Mapping) or set(map(str, pr)) != set(PRICE_KEYS) or not all(
+                _is_num(pr[k]) and math.isfinite(pr[k]) and pr[k] >= 0 for k in PRICE_KEYS):
+            problems.append("%s: prices must hold exactly %s as finite numbers >= 0"
+                            % (label, " and ".join(PRICE_KEYS)))
+    return problems
 
 
 def validate_pool(pool: Pool, settings: Settings) -> List[str]:
@@ -164,6 +213,8 @@ def _validate(pool: Pool, settings: Settings) -> List[str]:
     rungs = list(pool.rungs)
     if not rungs:
         problems.append("pool has no rungs")
+    if pool.cloud is True and pool.unit != CLOUD_UNIT:
+        problems.append("cloud pool unit must be %s" % CLOUD_UNIT)
     seen_ids = set()
     seen_keys = {}
     prev = None
@@ -182,6 +233,7 @@ def _validate(pool: Pool, settings: Settings) -> List[str]:
                             % (label, r.runtime, ", ".join(RUNTIMES)))
         else:
             problems.extend(_effort_problems(label, r.runtime, r.effort))
+        problems.extend(_provider_problems(label, pool.cloud, r))
         cap_ok = _is_int(r.capability) and 1 <= r.capability <= 5
         if not cap_ok:
             problems.append("%s: capability must be an integer from 1 to 5" % label)
@@ -201,6 +253,4 @@ def _validate(pool: Pool, settings: Settings) -> List[str]:
                             % (label, seen_keys[key]))
         else:
             seen_keys[key] = i
-        if pool.cloud and r.model not in settings.approved_paid_models:
-            problems.append("%s: model %r is not approved in settings" % (label, r.model))
     return problems
