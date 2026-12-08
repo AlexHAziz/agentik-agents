@@ -173,6 +173,32 @@ class PoolTests(unittest.TestCase):
                 load_pool(f)
 
 
+HOSTED = Path(REPO) / "routing/skills/pool-curator/references/pools/hosted.json"
+
+
+class HostedPoolTests(unittest.TestCase):
+    def test_hosted_pool_is_valid_and_ordered(self):
+        p = load_pool(HOSTED)
+        self.assertEqual(validate_pool(p, Settings()), [])
+        self.assertEqual([r.id for r in p.rungs],
+                         ["ds-flash", "ds-pro", "haiku", "sonnet", "codex", "opus"])
+        self.assertTrue(p.cloud)
+        self.assertEqual(p.unit, "usd-per-attempt")
+
+    def test_hosted_claude_prices(self):
+        p = load_pool(HOSTED)
+        want = {"haiku": ("claude-haiku-5-5", 0.10, 0.50),
+                "sonnet": ("claude-sonnet-5-5", 2.0, 10.0),
+                "opus": ("claude-opus-5-5", 4.0, 20.0)}
+        for rid, (model, pin, pout) in want.items():
+            r = p.rung(rid)
+            self.assertEqual((r.model, r.provider), (model, "anthropic"))
+            self.assertEqual(dict(r.prices),
+                             {"input_usd_per_mtok": pin, "output_usd_per_mtok": pout})
+        self.assertEqual(p.rung("codex").provider, "codex")
+        self.assertIsNone(p.rung("codex").prices)
+
+
 class ProviderTests(unittest.TestCase):
     def test_constants(self):
         self.assertEqual(PROVIDERS, ("local", "anthropic", "openai", "codex"))
