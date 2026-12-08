@@ -304,8 +304,8 @@ def run_coding(cfg: ExecConfig, bead: BeadWork, home_name: str,
             raise
         try:
             tampered = guard.changed() if guard is not None else []
-        except Exception:
-            tampered = []
+        except Exception:  # the guard could not check: fail closed
+            tampered = ["(config guard failed)"]
         # A passthrough exception (e.g. CodexLimit) follows a finished untrusted run: report
         # tampering first, so no later git command runs in a tampered checkout, then refs moved
         # outside factory/* (an unreadable ref list counts as moved).

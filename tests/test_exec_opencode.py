@@ -486,6 +486,28 @@ class RunTests(unittest.TestCase):
             self.assertEqual(Path(env["XDG_%s_HOME" % name]).parent, attempt)
         self.assertEqual(self.homes(), [])  # nothing the agent wrote survives the attempt
 
+    def test_guard_that_cannot_check_counts_as_tampered(self):
+        from agentik_exec.safety import ConfigGuard
+
+        def broken(guard):
+            raise OSError("unreadable")
+        orig = ConfigGuard.changed
+        ConfigGuard.changed = broken
+        self.addCleanup(setattr, ConfigGuard, "changed", orig)
+        self.plan(edits={"a": "x"})
+        r = run_coder(self.cfg, self.bead(files=["a"]), QWEN_CODER, None)
+        self.assertEqual(r.outcome, "git_config_tampered", r.reason)
+        self.assertIsNone(r.commit)
+
+        class Boom(Exception):
+            pass
+
+        def launch(wt, home, attempt_dir, log_path):
+            raise Boom("limit")
+        r = opencode_run.run_coding(self.cfg, self.bead(files=["a"]), "x-home", launch,
+                                    passthrough=(Boom,))
+        self.assertEqual(r.outcome, "git_config_tampered")
+
 
 if __name__ == "__main__":
     unittest.main()
