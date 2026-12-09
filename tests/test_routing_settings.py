@@ -142,6 +142,60 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(main(["settings", "accept"]), 0)
         self.assertIs(S.load_settings(p).snapshot_push, True)
 
+    # -- per-model toggles and the approval threshold -------------------------------------
+    def test_defaults_include_toggles_and_threshold(self):
+        s = S.Settings()
+        self.assertEqual(s.disabled_models, frozenset())
+        self.assertEqual(s.ask_above_usd, 5.0)
+
+    def test_round_trip_disabled_and_threshold(self):
+        p = self.tmp / "s.json"
+        S.save_settings(p, S.Settings(disabled_models=frozenset({"claude-opus-5-5"}),
+                                      ask_above_usd=2.5))
+        s = S.load_settings(p)
+        self.assertEqual(s.disabled_models, frozenset({"claude-opus-5-5"}))
+        self.assertEqual(s.ask_above_usd, 2.5)
+
+    def test_ask_above_usd_must_be_finite_positive(self):
+        for bad in (0, -1, float("inf"), True, "5"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(S.SettingsError):
+                    S._parse(json.dumps({"ask_above_usd": bad}).encode())
+
+    def test_disabled_models_must_be_list_of_names(self):
+        for bad in ("x", [""], [1], {"a": 1}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(S.SettingsError):
+                    S._parse(json.dumps({"disabled_models": bad}).encode())
+
+    def test_cli_disable_enable(self):
+        p = self.tmp / "t.json"
+        os.environ[ENV] = str(p)
+        self.assertEqual(main(["settings", "disable", "never-pooled-model"]), 0)
+        self.assertIn("never-pooled-model", S.load_settings(p).disabled_models)
+        self.assertEqual(main(["settings", "enable", "never-pooled-model"]), 0)
+        self.assertNotIn("never-pooled-model", S.load_settings(p).disabled_models)
+
+    def test_cli_enable_unknown_is_noop_success(self):
+        p = self.tmp / "u.json"
+        os.environ[ENV] = str(p)
+        self.assertEqual(main(["settings", "enable", "not-disabled"]), 0)
+        self.assertEqual(S.load_settings(p).disabled_models, frozenset())
+
+    def test_cli_set_ask_above_usd(self):
+        p = self.tmp / "a2.json"
+        os.environ[ENV] = str(p)
+        self.assertEqual(main(["settings", "set", "ask_above_usd", "3"]), 0)
+        self.assertEqual(S.load_settings(p).ask_above_usd, 3.0)
+
+    def test_cli_show_lists_disabled_sorted(self):
+        os.environ[ENV] = str(self.tmp / "sh.json")
+        main(["settings", "disable", "b"]); main(["settings", "disable", "a"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["settings", "show"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["disabled_models"], ["a", "b"])
+
 
 if __name__ == "__main__":
     unittest.main()

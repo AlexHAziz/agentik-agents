@@ -1,0 +1,110 @@
+# Handoff protocol, version 1
+
+This is how the orchestrator (AI2O's runner) and the executor (Agentik) talk. The runner decides
+which beads run and when, and it holds the keys, the budget and bead state. Agentik picks models
+from the menu each bead carries, runs coders and reviewers, pushes, and reports back.
+
+`agentik_routing/protocol.py` is the reference implementation. Its parsers are strict:
+- an unknown key, a wrong type, an out-of-range value or a missing `protocol` raises
+  `ProtocolError`, and so does anything else a hostile line trips (huge numbers, deep nesting,
+  odd types): nothing else ever escapes a parser;
+- nothing is half-parsed;
+- each side refuses to emit a message the other side would refuse.
+
+## Invocation
+
+    agentik dispatch --batch <file> --socket <path>
+
+- **`--batch`:** a JSON file holding one `batch` message, written by the runner.
+- **`--socket`:** a Unix socket served by the runner, readable only by the operator's user.
+  Agentik sends one request line and reads one response line.
+- **stdout:** events, one JSON line each, in the order they happen.
+- **stderr:** free text for logs. The runner never parses it.
+- **Exit code:**
+  - 0 means `batch_end` was sent.
+  - Any other exit makes the runner treat every bead without a terminal event (`done`, `failed`,
+    or a verdict for each review role) as `failed` with kind `infra`.
+
+Every message is one JSON object on one line, with `"protocol": 1` and a `"type"`. Lines are
+written with sorted keys and no spaces.
+
+## batch (runner → Agentik)
+
+| field | value |
+|---|---|
+| `batch_id`, `project` | non-empty strings |
+| `repo` | `{"path": <absolute>, "remote": <name>, "base": <branch>}`; the remote and base start with a letter, digit or `_` and contain no `..` |
+| `beads` | non-empty list of beads (below) |
+| `remaining_usd` | the month's remaining paid budget; `null` only when no menu holds an `anthropic` or `openai` model |
+| `parallel` | how many beads Agentik may run at once, 1 to 8 |
+
+Each bead:
+
+| field | value |
+|---|---|
+| `id` | letters, digits, `.`, `_`, `-`; starts with a letter, digit or `_`; no `..` (the same rule applies wherever a bead id appears) |
+| `attempt` | integer ≥ 1 |
+| `kind` | `code`, `review` or `fix` |
+| `task` | the task text |
+| `context` | a JSON object: plan excerpt, files, findings to fix, and so on |
+| `worktree` | `{"path": <absolute>, "branch": "factory/<id>-<attempt>"}`, created by the runner |
+| `menu` | the models this bead may use (below), cheapest first; no rung or model twice |
+| `bead_cap_usd` | the most this bead may spend; `null` only when its menu holds no `anthropic` or `openai` model |
+| `prior` | `[{"model", "outcome"}]`: earlier attempts, oldest first |
+| `review` | review beads only: `{"commit": <40 hex>, "roles": ["correctness", "design"]}` |
+
+Each menu entry:
+
+| field | value |
+|---|---|
+| `rung_id`, `model` | strings |
+| `provider` | `local`, `anthropic`, `openai` or `codex` |
+| `runtime` | `opencode`, `claude-code` or `codex` |
+| `effort` | `{"max_output_tokens", "thinking"}` for opencode, `{"reasoning"}` for codex, `{"level"}` for claude-code |
+| `capability` | 1 to 5 |
+| `cost` | per attempt, in the pool's unit |
+| `prices` | `{"input_usd_per_mtok", "output_usd_per_mtok"}`, or `null` |
+| `endpoint` | the model server's URL for local models, or `null` |
+
+A menu entry obeys the same rules as the pool rung it came from (effort keys per runtime, provider and runtime pairing, prices only and always for `anthropic` and `openai`).
+
+Agentik must use only models in the bead's menu. If the model it picks costs more than
+`bead_cap_usd`, it sends `failed` with kind `budget` instead of picking a cheaper one. The runner
+then asks the operator.
+
+Example:
+
+    {"batch_id":"batch-1","beads":[{"attempt":1,"bead_cap_usd":5.0,"context":{},"id":"bd-1","kind":"code","menu":[...],"prior":[],"task":"Add a greeting","worktree":{"branch":"factory/bd-1-1","path":"/srv/state/scratch/worktrees/bd-1-1"}}],"parallel":1,"project":"scratch","protocol":1,"remaining_usd":112.4,"repo":{"base":"main","path":"/srv/repos/scratch","remote":"origin"},"type":"batch"}
+
+## Events (Agentik → runner, stdout)
+
+| type | fields | meaning |
+|---|---|---|
+| `started` | `bead`, `attempt`, `model`, `difficulty` (1–5), `rung` | work on a bead began with this model |
+| `swapped` | `endpoint`, `from` (or `null`), `to`, `seconds` | Agentik loaded another model on a local server |
+| `done` | `bead`, `attempt`, `model`, `branch`, `commit` (40 hex), `remote` | pushed; the runner verifies the commit is on the remote branch |
+| `verdict` | `bead`, `role`, `model`, `verdict` (`pass`/`fail`), `findings` | one reviewer's result |
+| `failed` | `bead`, `attempt`, `kind`, `reason` | `attempt`, `infra`, `budget`, `no_model` or `give_up` |
+| `batch_end` | `summary` | the last line |
+
+- **Finding:** `{"severity": "critical"|"important"|"minor", "file": <path or "">, "line": <int ≥ 1 or null>, "message"}`.
+- **Branch names:** `done.branch` must be `factory/<bead>-<attempt>` for the same bead and attempt.
+- **Remote:** `done.remote` follows the same rule as `repo.remote`. The runner also requires it to equal the batch's `repo.remote`, and passes every git argument after `--`.
+
+Examples:
+
+    {"attempt":1,"bead":"bd-1","difficulty":2,"model":"claude-haiku-5-5","protocol":1,"rung":"haiku","type":"started"}
+    {"attempt":1,"bead":"bd-1","branch":"factory/bd-1-1","commit":"<40 hex>","model":"claude-haiku-5-5","protocol":1,"remote":"origin","type":"done"}
+    {"attempt":1,"bead":"bd-1","kind":"give_up","protocol":1,"reason":"climber stopped","type":"failed"}
+
+## Socket (Agentik → runner)
+
+| request | fields | response `data` |
+|---|---|---|
+| `machine_state` | none | `servers`: endpoint, loaded models, up; `hosts`: free memory, CPU and GPU load where the OS reports them |
+| `credentials` | `bead`, `attempt`, `need` (`model` or `git_push`) | for `model`, the broker URL and a token scoped to this bead, attempt and menu; for `git_push`, short-lived push access |
+| `budget` | `bead` | the month's remaining budget and the bead's remaining cap |
+
+Every response is `{"type": "response", "ok": true|false, "data": {...}, "error": null|<text>}`.
+`error` is `null` exactly when `ok` is true. The runner refuses requests for a bead or attempt
+that isn't in a live batch.

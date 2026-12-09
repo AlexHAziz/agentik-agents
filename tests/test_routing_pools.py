@@ -15,7 +15,8 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "routing"))
 from agentik_routing.pools import (  # noqa: E402
-    Pool, PoolError, Rung, RUNTIMES, load_pool, pool_from_json, pool_to_json, validate_pool)
+    CLOUD_UNIT, CODEX_EFFORTS, PROVIDERS, Pool, PoolError, Rung, RUNTIMES, load_pool,
+    pool_from_json, pool_to_json, validate_pool)
 from agentik_routing.settings import Settings  # noqa: E402
 
 LOCAL = Path(REPO) / "routing/skills/pool-curator/references/pools/local.json"
@@ -30,8 +31,23 @@ def good_rungs():
     return [rung("a", "m-a", 2, 300.0), rung("b", "m-b", 3, 700.0), rung("c", "m-c", 4, 900.0)]
 
 
-def pool(rungs, cloud=False):
-    return Pool("p", "machine-seconds-per-attempt", cloud, tuple(rungs))
+def pool(rungs, cloud=False, unit="machine-seconds-per-attempt"):
+    return Pool("p", unit, cloud, tuple(rungs))
+
+
+LOCAL_JSON = json.loads(LOCAL.read_text())
+PRICES = {"input_usd_per_mtok": 2.0, "output_usd_per_mtok": 10.0}
+
+
+def cloud_json(provider="anthropic", runtime="opencode", effort=None, prices=PRICES,
+               model="claude-sonnet-5-5"):
+    r = {"id": "r0", "model": model, "runtime": runtime,
+         "effort": effort if effort is not None else {"max_output_tokens": 8192},
+         "capability": 4, "cost": 0.6, "cost_source": "estimate", "cost_updated_at": None,
+         "provider": provider}
+    if prices is not None:
+        r["prices"] = prices
+    return {"name": "hosted", "unit": "usd-per-attempt", "cloud": True, "rungs": [r]}
 
 
 class PoolTests(unittest.TestCase):
@@ -66,7 +82,7 @@ class PoolTests(unittest.TestCase):
             "identical": pool([a, rung("b", "m-a", 3, 700.0), c]),
             "runtime": pool([a, rung("b", "m-b", 3, 700.0, runtime="vllm"), c]),
             "effort": pool([a, rung("b", "m-b", 3, 700.0, effort={"level": "high"}), c]),
-            "not approved": pool([a, b, c], cloud=True),
+            "unit": pool([a, b, c], cloud=True),
         }
         for label, p in cases.items():
             with self.subTest(label):
@@ -103,7 +119,7 @@ class PoolTests(unittest.TestCase):
         s = Settings(cloud_enabled=True, approved_paid_models=frozenset({"claude-haiku"}),
                      paid_budget_usd=5)
         p = pool([Rung("h", "claude-haiku", "claude-code", {"level": "low"}, 2, 0.01,
-                       "estimate", None)], cloud=True)
+                       "estimate", None)], cloud=True, unit=CLOUD_UNIT)
         self.assertEqual(validate_pool(p, s), [])
 
     def test_effort_is_read_only(self):
@@ -155,6 +171,120 @@ class PoolTests(unittest.TestCase):
             f.write_text("{nope")
             with self.assertRaises(PoolError):
                 load_pool(f)
+
+
+HOSTED = Path(REPO) / "routing/skills/pool-curator/references/pools/hosted.json"
+
+
+class HostedPoolTests(unittest.TestCase):
+    def test_hosted_pool_is_valid_and_ordered(self):
+        p = load_pool(HOSTED)
+        self.assertEqual(validate_pool(p, Settings()), [])
+        self.assertEqual([r.id for r in p.rungs],
+                         ["ds-flash", "ds-pro", "haiku", "sonnet", "codex", "opus"])
+        self.assertTrue(p.cloud)
+        self.assertEqual(p.unit, "usd-per-attempt")
+
+    def test_hosted_claude_prices(self):
+        p = load_pool(HOSTED)
+        want = {"haiku": ("claude-haiku-5-5", 0.10, 0.50),
+                "sonnet": ("claude-sonnet-5-5", 2.0, 10.0),
+                "opus": ("claude-opus-5-5", 4.0, 20.0)}
+        for rid, (model, pin, pout) in want.items():
+            r = p.rung(rid)
+            self.assertEqual((r.model, r.provider), (model, "anthropic"))
+            self.assertEqual(dict(r.prices),
+                             {"input_usd_per_mtok": pin, "output_usd_per_mtok": pout})
+        self.assertEqual(p.rung("codex").provider, "codex")
+        self.assertIsNone(p.rung("codex").prices)
+
+
+class ProviderTests(unittest.TestCase):
+    def test_constants(self):
+        self.assertEqual(PROVIDERS, ("local", "anthropic", "openai", "codex"))
+        self.assertEqual(RUNTIMES, ("opencode", "claude-code", "codex"))
+        self.assertEqual(CODEX_EFFORTS, ("low", "medium", "high"))
+        self.assertEqual(CLOUD_UNIT, "usd-per-attempt")
+
+    def test_provider_defaults_to_local_and_round_trips(self):
+        p = pool_from_json(LOCAL_JSON)
+        self.assertTrue(all(r.provider == "local" for r in p.rungs))
+        self.assertNotIn("provider", pool_to_json(p)["rungs"][0])  # default not written back
+        self.assertNotIn("prices", pool_to_json(p)["rungs"][0])
+
+    def test_cloud_rung_round_trips_with_provider_and_prices(self):
+        j = cloud_json()
+        p = pool_from_json(j)
+        self.assertEqual(p.rungs[0].provider, "anthropic")
+        self.assertEqual(dict(p.rungs[0].prices), PRICES)
+        self.assertEqual(pool_to_json(p), j)
+        self.assertEqual(pool_from_json(pool_to_json(p)), p)
+
+    def test_prices_are_read_only(self):
+        r = pool_from_json(cloud_json()).rungs[0]
+        with self.assertRaises(TypeError):
+            r.prices["input_usd_per_mtok"] = 0
+
+    def test_anthropic_rung_requires_prices_and_opencode(self):
+        bad = cloud_json(provider="anthropic", prices=None)
+        self.assertIn("prices", " ".join(validate_pool(pool_from_json(bad), Settings())))
+        bad = cloud_json(provider="openai", runtime="claude-code", effort={"level": "high"})
+        self.assertTrue(validate_pool(pool_from_json(bad), Settings()))
+
+    def test_unknown_provider_rejected(self):
+        self.assertIn("provider", " ".join(
+            validate_pool(pool_from_json(cloud_json(provider="bedrock")), Settings())))
+
+    def test_codex_provider_requires_codex_runtime_and_reasoning_effort(self):
+        ok = cloud_json(provider="codex", runtime="codex", effort={"reasoning": "high"},
+                        prices=None)
+        self.assertEqual(validate_pool(pool_from_json(ok), Settings()), [])
+        for bad in (cloud_json(provider="codex", runtime="opencode",
+                               effort={"max_output_tokens": 10}),
+                    cloud_json(provider="anthropic", runtime="codex",
+                               effort={"reasoning": "high"}),
+                    cloud_json(provider="codex", runtime="codex", effort={"reasoning": "max"},
+                               prices=None),
+                    cloud_json(provider="codex", runtime="codex",
+                               effort={"reasoning": "low", "x": 1}, prices=None)):
+            with self.subTest(bad=bad["rungs"][0]):
+                self.assertTrue(validate_pool(pool_from_json(bad), Settings()))
+
+    def test_local_pool_rejects_non_local_provider(self):
+        j = json.loads(json.dumps(LOCAL_JSON))
+        j["rungs"][0]["provider"] = "anthropic"
+        j["rungs"][0]["prices"] = PRICES
+        self.assertTrue(validate_pool(pool_from_json(j), Settings()))
+
+    def test_cloud_pool_must_use_cloud_unit(self):
+        j = cloud_json()
+        j["unit"] = "dollars"
+        self.assertTrue(validate_pool(pool_from_json(j), Settings()))
+
+    def test_unapproved_model_is_not_a_pool_problem(self):
+        self.assertEqual(validate_pool(pool_from_json(cloud_json()), Settings()), [])
+
+    def test_prices_must_be_finite_non_negative_with_both_keys(self):
+        for bad in ({"input_usd_per_mtok": -1, "output_usd_per_mtok": 1},
+                    {"input_usd_per_mtok": 1},
+                    {"input_usd_per_mtok": True, "output_usd_per_mtok": 1},
+                    {"input_usd_per_mtok": float("nan"), "output_usd_per_mtok": 1},
+                    {"input_usd_per_mtok": 1, "output_usd_per_mtok": 1, "cache": 1}):
+            with self.subTest(bad=bad):
+                self.assertTrue(validate_pool(pool_from_json(cloud_json(prices=bad)), Settings()))
+
+    def test_only_keyed_providers_carry_prices(self):
+        codex = cloud_json(provider="codex", runtime="codex", effort={"reasoning": "high"})
+        self.assertIn("carry prices", " ".join(validate_pool(pool_from_json(codex), Settings())))
+        j = json.loads(json.dumps(LOCAL_JSON))
+        j["rungs"][0]["prices"] = {"foo": "bar"}
+        self.assertTrue(validate_pool(pool_from_json(j), Settings()))
+
+    def test_bad_provider_or_prices_shape_raises(self):
+        j = cloud_json()
+        j["rungs"][0]["prices"] = "cheap"
+        with self.assertRaises(PoolError):
+            pool_from_json(j)
 
 
 if __name__ == "__main__":

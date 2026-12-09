@@ -63,7 +63,42 @@ class RungTests(unittest.TestCase):
 
     def test_cloud_rung_needs_approval(self):
         s = dataclasses.replace(PAID_OK, approved_paid_models=frozenset())
-        self.assertFalse(Guard(s).check_rung(cloud_pool(), "r0").ok)
+        v = Guard(s).check_rung(cloud_pool(), "r0")
+        self.assertFalse(v.ok)
+        self.assertIn("is not approved in settings", v.reason)
+
+    def test_unapproved_rung_refused_others_allowed(self):
+        pool = cloud_pool(models=("claude-haiku-5-5", "claude-sonnet-5-5"))
+        g = Guard(Settings(cloud_enabled=True, paid_budget_usd=10,
+                           approved_paid_models=frozenset({"claude-haiku-5-5"})))
+        self.assertTrue(g.check_rung(pool, "r0").ok)
+        v = g.check_rung(pool, "r1")
+        self.assertFalse(v.ok)
+        self.assertIn("not approved", v.reason)
+        self.assertEqual(g.best_allowed(pool, 5, lambda r: True).id, "r0")
+
+    def test_disabled_applies_to_local_pool(self):
+        g = Guard(Settings(disabled_models=frozenset({"qwen3-coder"})))
+        v = g.check_rung(LOCAL, "coder")
+        self.assertFalse(v.ok)
+        self.assertEqual(v.reason, "model 'qwen3-coder' is disabled in settings")
+        self.assertTrue(g.check_rung(LOCAL, "general").ok)
+
+    def test_disabled_applies_to_approved_cloud_rung(self):
+        s = dataclasses.replace(PAID_OK, disabled_models=frozenset({"gpt-x"}))
+        self.assertIn("disabled", Guard(s).check_rung(cloud_pool(), "r0").reason)
+
+    def test_paused_model_refused(self):
+        g = Guard(Settings(), paused=frozenset({"qwen36-35b"}))
+        v = g.check_rung(LOCAL, "general")
+        self.assertFalse(v.ok)
+        self.assertEqual(v.reason, "model 'qwen36-35b' is paused")
+
+    def test_paused_must_be_frozenset_of_str(self):
+        for bad in (["qwen3-coder"], {"qwen3-coder"}, frozenset({1}), "qwen3-coder"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(TypeError):
+                    Guard(Settings(), paused=bad)
 
     def test_cloud_rung_allowed_when_enabled_approved_budgeted(self):
         self.assertTrue(Guard(PAID_OK).check_rung(cloud_pool(), "r0").ok)
@@ -85,6 +120,13 @@ class ActionTests(unittest.TestCase):
     def test_cloud_pool_does_not_allow_its_models_in_zero_cloud(self):
         self.assertFalse(self.g.check_action(Swap("gpt-x"), [LOCAL, cloud_pool()], {}).ok)
         self.assertTrue(Guard(PAID_OK).check_action(Swap("gpt-x"), [LOCAL, cloud_pool()], {}).ok)
+
+    def test_swap_to_disabled_or_paused_model_refused(self):
+        g = Guard(Settings(disabled_models=frozenset({"qwen36-35b"})))
+        self.assertFalse(g.check_action(Swap("qwen36-35b"), [LOCAL], {}).ok)
+        g = Guard(Settings(), paused=frozenset({"qwen38-flash-next-iq2xs"}))
+        self.assertFalse(g.check_action(Swap("qwen38-flash-next-iq2xs"), [LOCAL], {}).ok)
+        self.assertTrue(g.check_action(Swap("qwen3-coder"), [LOCAL], {}).ok)
 
     def test_invalid_pool_allows_nothing(self):
         bad = dataclasses.replace(LOCAL, rungs=LOCAL.rungs + (LOCAL.rungs[0],))
@@ -133,6 +175,11 @@ class PoolUpdateTests(unittest.TestCase):
         self.assertFalse(v.ok)
         self.assertIn("not approved", v.reason)
         self.assertTrue(gp.check_pool_update(old, old).ok)
+        # a re-cost of a pool that already holds an unapproved rung is not an addition
+        held = cloud_pool(("gpt-x", "gpt-y"))
+        recosted = dataclasses.replace(held, rungs=tuple(
+            dataclasses.replace(r, cost=r.cost + 1) for r in held.rungs))
+        self.assertTrue(gp.check_pool_update(held, recosted).ok)
         # a local reorder-free re-cost
         recost = dataclasses.replace(LOCAL, rungs=tuple(
             dataclasses.replace(r, cost=r.cost + 1) for r in LOCAL.rungs))
@@ -223,6 +270,10 @@ class BestAllowedTests(unittest.TestCase):
         self.assertEqual(g.best_allowed(LOCAL, 6, yes).id, "deep")
         self.assertEqual(g.best_allowed(LOCAL, 6, lambda r: r.id != "deep").id, "general")
         self.assertIsNone(g.best_allowed(LOCAL, 1, lambda r: False))
+
+    def test_best_allowed_skips_disabled(self):
+        g = Guard(Settings(disabled_models=frozenset({"qwen36-35b"})))
+        self.assertEqual(g.best_allowed(LOCAL, 4, lambda r: True).id, "deep")
 
     def test_best_allowed_skips_disallowed_pools(self):
         self.assertIsNone(Guard(Settings()).best_allowed(cloud_pool(), 1, lambda r: True))
