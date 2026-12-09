@@ -41,6 +41,31 @@ def coder_history(seconds, result="accepted"):
     return [outcome([att("coder", s, result)]) for s in seconds]
 
 
+PRICES = {"input_usd_per_mtok": 1.0, "output_usd_per_mtok": 5.0}
+
+
+def cloud_pool(cost=0.06):
+    r = Rung("haiku", "claude-haiku-5-5", "opencode", {"max_output_tokens": 8192}, 3, cost,
+             "estimate", None, "anthropic", PRICES)
+    return Pool("hosted", "usd-per-attempt", True, (r,))
+
+
+class CloudMeasureTests(unittest.TestCase):
+    def test_cloud_pool_recosts_in_dollars(self):
+        pool = cloud_pool()
+        hist = [outcome([AttemptRecord("haiku", "accepted", 999.0, None, 100_000, 10_000)],
+                        pool="hosted") for _ in range(5)]
+        new = cur.measure_costs(pool, hist, "2026-12-08T00:00:00Z")
+        self.assertEqual(new.rung("haiku").cost, 0.15)  # 0.1 + 0.05, not 999 seconds
+        self.assertIn("usd per attempt", new.rung("haiku").cost_source)
+
+    def test_cloud_attempts_without_tokens_are_skipped(self):
+        pool = cloud_pool(cost=0.06)
+        hist = [outcome([AttemptRecord("haiku", "accepted", 10.0, None)], pool="hosted")
+                for _ in range(9)]
+        self.assertEqual(cur.measure_costs(pool, hist, "t").rung("haiku").cost, 0.06)
+
+
 class MeasureTests(unittest.TestCase):
     def setUp(self):
         self.pool = load_pool(LOCAL)

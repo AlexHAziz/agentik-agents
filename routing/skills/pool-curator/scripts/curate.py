@@ -21,23 +21,38 @@ def measure_costs(pool: Pool, history: Sequence[OutcomeRecord], now_iso: str,
                   min_samples: int = 5, window: int = 20) -> Pool:
     """Re-cost each rung from the newest `window` non-infra attempts, if there are enough.
 
+    A local pool is costed in wall seconds. A cloud pool is costed in dollars from each attempt's
+    tokens and the rung's prices; attempts without tokens are skipped.
+
     `history` is oldest first, as `records.outcomes` returns it.
     """
-    walls = {r.id: [] for r in pool.rungs}  # type: dict
+    prices = {r.id: r.prices for r in pool.rungs}
+    samples = {r.id: [] for r in pool.rungs}  # type: dict
     for o in history:
         if o.pool != pool.name:
             continue
         for a in o.attempts:
-            if a.result != "infra" and a.rung_id in walls:
-                walls[a.rung_id].append(a.wall_seconds)
+            if a.result == "infra" or a.rung_id not in samples:
+                continue
+            if not pool.cloud:
+                samples[a.rung_id].append(a.wall_seconds)
+            elif (a.tokens_in is not None and a.tokens_out is not None
+                  and prices[a.rung_id]):
+                p = prices[a.rung_id]
+                samples[a.rung_id].append(
+                    (a.tokens_in * p["input_usd_per_mtok"]
+                     + a.tokens_out * p["output_usd_per_mtok"]) / 1e6)
     rungs = []
     for r in pool.rungs:
-        newest = walls[r.id][-window:] if window > 0 else []
+        newest = samples[r.id][-window:] if window > 0 else []
         if len(newest) >= min_samples:
-            r = replace(r, cost=round(statistics.median(newest), 1),
-                        cost_source="measured: median wall seconds per attempt (n=%d)"
-                        % len(newest),
-                        cost_updated_at=now_iso)
+            if pool.cloud:
+                cost = round(statistics.median(newest), 4)
+                source = "measured: median usd per attempt (n=%d)" % len(newest)
+            else:
+                cost = round(statistics.median(newest), 1)
+                source = "measured: median wall seconds per attempt (n=%d)" % len(newest)
+            r = replace(r, cost=cost, cost_source=source, cost_updated_at=now_iso)
         rungs.append(r)
     return replace(pool, rungs=tuple(rungs))
 
