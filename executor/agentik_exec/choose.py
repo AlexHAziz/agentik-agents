@@ -84,9 +84,10 @@ def choose_coder(bead: BeadWork, difficulty: int) -> Choice:
     if current is None:
         return _capped(bead, _first_capable(menu, difficulty), difficulty)
     # spec choice 9: giving up belongs to the executor, because the climber has no stop today.
-    on_model = [p for p in bead.prior if p.model == current.model]
+    # Only attempts that used a review round count; an interrupted attempt says nothing about the model.
+    on_model = [p for p in bead.prior if p.model == current.model and p.outcome != "interrupted"]
     if (current is _strongest(menu) and len(on_model) >= GIVE_UP_FAILURES
-            and all(p.outcome != "done" for p in on_model[-GIVE_UP_FAILURES:])):
+            and all(p.outcome == "failed_round" for p in on_model[-GIVE_UP_FAILURES:])):
         return Choice(current, difficulty, _failed(
             bead, "give_up", "%s is the strongest model on the menu and failed twice" % current.model))
     findings = bead.context.get("findings") or ()

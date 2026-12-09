@@ -54,8 +54,17 @@ Each bead:
 | `worktree` | `{"path": <absolute>, "branch": "factory/<id>-<attempt>"}`, created by the runner |
 | `menu` | the models this bead may use (below), cheapest first; no rung or model twice |
 | `bead_cap_usd` | the most this bead may spend; `null` only when its menu holds no `anthropic` or `openai` model |
-| `prior` | `[{"model", "outcome"}]`: earlier attempts, oldest first |
+| `prior` | `[{"model", "outcome"}]`: earlier attempts, oldest first; `outcome` is one of `done`, `failed_round`, `interrupted` (below) |
 | `review` | review beads only: `{"commit": <40 hex>, "roles": ["correctness", "design"]}` |
+
+### Prior outcomes
+
+- **`done`:** the attempt's work was accepted (merged).
+- **`failed_round`:** the attempt used a review round. Either it failed itself, or the work it pushed failed review.
+- **`interrupted`:** it ended without using a round after its model started (runner restart, infra, budget).
+- **Learning results:** `done` maps to `accepted`; `failed_round` maps to `failed_round` or `synthetic`; `interrupted` maps to `infra`.
+
+Any other value is refused at `beads.<i>.prior.<j>.outcome`. Only `failed_round` entries count toward Agentik giving up on the strongest model.
 
 Each menu entry:
 

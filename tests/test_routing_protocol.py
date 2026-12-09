@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "routing"))
 from agentik_routing.protocol import (  # noqa: E402
-    BEAD_KINDS, FAIL_KINDS, PROTOCOL_VERSION, ROLES, SEVERITIES, BatchEnd, BudgetReq,
+    BEAD_KINDS, FAIL_KINDS, PRIOR_OUTCOMES, PROTOCOL_VERSION, ROLES, SEVERITIES, BatchEnd, BudgetReq,
     CredentialsReq, Done, Failed, Finding, MachineStateReq, ProtocolError, Response,
     ReviewVerdict, Started, Swapped, batch_from_json, batch_to_json, event_from_line,
     event_to_line, request_from_line, request_to_line, response_from_line, response_to_line)
@@ -109,6 +109,19 @@ class BatchTests(unittest.TestCase):
             with self.subTest(path=path, value=value):
                 with self.assertRaises(ProtocolError):
                     batch_from_json(mutate(GOOD_BATCH, path, value))
+
+    def test_prior_outcome_must_be_known(self):
+        with self.assertRaises(ProtocolError) as cm:
+            batch_from_json(mutate(GOOD_BATCH, "beads.0.prior",
+                                   [{"model": "m", "outcome": "ok"}]))
+        self.assertIn("beads.0.prior.0.outcome", str(cm.exception))
+
+    def test_prior_outcomes_accepted(self):
+        for o in PRIOR_OUTCOMES:
+            with self.subTest(outcome=o):
+                b = batch_from_json(mutate(GOOD_BATCH, "beads.0.prior",
+                                           [{"model": "m", "outcome": o}]))
+                self.assertEqual(b.beads[0].prior[0].outcome, o)
 
     def test_required_keys_missing(self):
         for path in ("batch_id", "repo", "beads.0.menu", "beads.0.prior", "remaining_usd"):

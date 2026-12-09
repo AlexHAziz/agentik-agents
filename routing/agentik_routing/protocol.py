@@ -22,6 +22,7 @@ from .pools import (KEYED_PROVIDERS, PRICE_KEYS, PROVIDERS, RUNTIMES, Rung, _eff
 PROTOCOL_VERSION = 1
 BEAD_KINDS = ("code", "review", "fix")
 FAIL_KINDS = ("attempt", "infra", "budget", "no_model", "give_up")
+PRIOR_OUTCOMES = ("done", "failed_round", "interrupted")
 ROLES = ("correctness", "design")
 SEVERITIES = ("critical", "important", "minor")
 NEEDS = ("model", "git_push")
@@ -356,8 +357,11 @@ def _bead_from(v: Any, where: str) -> BeadWork:
     prior = []
     for i, p in enumerate(d["prior"]):
         po = _obj(p, "%s.prior.%d" % (where, i), ("model", "outcome"))
-        prior.append(Prior(_str(po["model"], where + ".prior.model"),
-                           _str(po["outcome"], where + ".prior.outcome")))
+        outcome = _str(po["outcome"], "%s.prior.%d.outcome" % (where, i))
+        if outcome not in PRIOR_OUTCOMES:
+            raise _fail("%s.prior.%d.outcome" % (where, i),
+                        "must be one of %s" % ", ".join(PRIOR_OUTCOMES))
+        prior.append(Prior(_str(po["model"], "%s.prior.%d.model" % (where, i)), outcome))
     review = None
     if kind == "review":
         if "review" not in d:
