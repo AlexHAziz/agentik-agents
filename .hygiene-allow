@@ -96,3 +96,5 @@ plugin/lib/apilane/write.py: sibling
 tests/test_al9b_implement.py: sibling
 tests/test_al9b_implement.py: home
 records: out
+# The commit identity constant spells the factory's email address, a local-only one.
+executor/agentik_exec/safety.py: email,lan

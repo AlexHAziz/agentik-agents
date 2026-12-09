@@ -1,0 +1,12 @@
+#!/bin/sh
+# agentik: the executor's command line (see README.md). Runs agentik_exec/__main__.py next to
+# this script, following symlinks to it. -I ignores PYTHON* variables and the user's site
+# packages; __main__.py puts the repo's executor/ and routing/ directories on sys.path itself.
+src=$0
+while [ -L "$src" ]; do
+  dir=$(cd -P "$(dirname "$src")" && pwd)
+  src=$(readlink "$src")
+  case $src in /*) ;; *) src=$dir/$src ;; esac
+done
+here=$(cd -P "$(dirname "$src")" && pwd)
+exec python3 -I -B "$here/agentik_exec/__main__.py" "$@"
