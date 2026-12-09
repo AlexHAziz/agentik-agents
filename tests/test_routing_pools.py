@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "routing"))
 from agentik_routing.pools import (  # noqa: E402
-    CLOUD_UNIT, CODEX_EFFORTS, PROVIDERS, Pool, PoolError, Rung, RUNTIMES, load_pool,
+    CLOUD_UNIT, CODEX_EFFORTS, PRICE_KEYS, PROVIDERS, Pool, PoolError, Rung, RUNTIMES, load_pool,
     pool_from_json, pool_to_json, validate_pool)
 from agentik_routing.settings import Settings  # noqa: E402
 
@@ -37,6 +37,8 @@ def pool(rungs, cloud=False, unit="machine-seconds-per-attempt"):
 
 LOCAL_JSON = json.loads(LOCAL.read_text())
 PRICES = {"input_usd_per_mtok": 2.0, "output_usd_per_mtok": 10.0}
+LONG = {"long_above_input_tokens": 100000, "long_input_usd_per_mtok": 4.0,
+        "long_output_usd_per_mtok": 15.0}
 
 
 def cloud_json(provider="anthropic", runtime="opencode", effort=None, prices=PRICES,
@@ -193,8 +195,12 @@ class HostedPoolTests(unittest.TestCase):
         for rid, (model, pin, pout) in want.items():
             r = p.rung(rid)
             self.assertEqual((r.model, r.provider), (model, "anthropic"))
-            self.assertEqual(dict(r.prices),
+            self.assertEqual({k: r.prices[k] for k in PRICE_KEYS},
                              {"input_usd_per_mtok": pin, "output_usd_per_mtok": pout})
+        self.assertEqual(dict(p.rung("haiku").prices), dict(
+            input_usd_per_mtok=0.10, output_usd_per_mtok=0.50, long_above_input_tokens=100000,
+            long_input_usd_per_mtok=0.5, long_output_usd_per_mtok=2.5))
+        self.assertEqual(validate_pool(p, Settings()), [])
         self.assertEqual(p.rung("codex").provider, "codex")
         self.assertIsNone(p.rung("codex").prices)
 
@@ -219,6 +225,25 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(dict(p.rungs[0].prices), PRICES)
         self.assertEqual(pool_to_json(p), j)
         self.assertEqual(pool_from_json(pool_to_json(p)), p)
+
+    def test_long_price_triple_accepted(self):
+        p = pool_from_json(cloud_json(prices=dict(PRICES, **LONG)))
+        self.assertEqual(validate_pool(p, Settings()), [])
+        self.assertEqual(pool_to_json(p)["rungs"][0]["prices"], dict(PRICES, **LONG))
+
+    def test_partial_long_price_triple_rejected(self):
+        for drop in LONG:
+            partial = {k: v for k, v in LONG.items() if k != drop}
+            p = pool_from_json(cloud_json(prices=dict(PRICES, **partial)))
+            self.assertTrue(validate_pool(p, Settings()), drop)
+        p = pool_from_json(cloud_json(prices=dict(PRICES, long_above_input_tokens=0,
+                                                  long_input_usd_per_mtok=1,
+                                                  long_output_usd_per_mtok=2)))
+        self.assertTrue(validate_pool(p, Settings()))
+
+    def test_unknown_price_key_rejected(self):
+        p = pool_from_json(cloud_json(prices=dict(PRICES, surprise=1.0)))
+        self.assertIn("surprise", " ".join(validate_pool(p, Settings())))
 
     def test_prices_are_read_only(self):
         r = pool_from_json(cloud_json()).rungs[0]

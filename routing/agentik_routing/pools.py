@@ -19,6 +19,9 @@ CODEX_EFFORTS = ("low", "medium", "high")
 PROVIDERS = ("local", "anthropic", "openai", "codex")
 KEYED_PROVIDERS = ("anthropic", "openai")
 PRICE_KEYS = ("input_usd_per_mtok", "output_usd_per_mtok")
+# Optional long-context prices: all three or none. Above the threshold (input tokens) a call is
+# priced at the long prices. Pool files and the curator use them; the menu wire stays PRICE_KEYS.
+LONG_PRICE_KEYS = ("long_above_input_tokens", "long_input_usd_per_mtok", "long_output_usd_per_mtok")
 CLOUD_UNIT = "usd-per-attempt"
 
 
@@ -195,10 +198,29 @@ def _provider_problems(label: str, pool_cloud: Any, r: Rung) -> List[str]:
         if r.runtime != "opencode":
             problems.append("%s: provider %s needs runtime opencode" % (label, p))
         pr = r.prices
-        if not isinstance(pr, Mapping) or set(map(str, pr)) != set(PRICE_KEYS) or not all(
-                _is_num(pr[k]) and math.isfinite(pr[k]) and pr[k] >= 0 for k in PRICE_KEYS):
-            problems.append("%s: prices must hold exactly %s as finite numbers >= 0"
-                            % (label, " and ".join(PRICE_KEYS)))
+        if not isinstance(pr, Mapping):
+            problems.append("%s: prices must be an object with %s" % (label, " and ".join(PRICE_KEYS)))
+        else:
+            keys = set(map(str, pr))
+            allowed = set(PRICE_KEYS) | set(LONG_PRICE_KEYS)
+            if not set(PRICE_KEYS) <= keys or keys - allowed:
+                problems.append("%s: prices must hold exactly %s, plus optionally all of %s; "
+                                "got %s" % (label, " and ".join(PRICE_KEYS),
+                                            ", ".join(LONG_PRICE_KEYS), ", ".join(sorted(keys))))
+            elif keys & set(LONG_PRICE_KEYS) and not set(LONG_PRICE_KEYS) <= keys:
+                problems.append("%s: long-context prices need all of %s or none"
+                                % (label, ", ".join(LONG_PRICE_KEYS)))
+            else:
+                bad = [k for k in keys if not (_is_num(pr[k]) and math.isfinite(pr[k])
+                                               and pr[k] >= 0)]
+                if "long_above_input_tokens" in keys:
+                    t = pr["long_above_input_tokens"]
+                    if type(t) is not int or t <= 0:
+                        bad.append("long_above_input_tokens")
+                if bad:
+                    problems.append("%s: price values must be finite numbers >= 0 (and "
+                                    "long_above_input_tokens a positive integer): %s"
+                                    % (label, ", ".join(sorted(set(bad)))))
     return problems
 
 

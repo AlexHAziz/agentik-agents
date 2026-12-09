@@ -46,12 +46,15 @@
       },
       "capability": 3,
       "cost": 0.06,
-      "cost_source": "estimate",
+      "cost_source": "estimate (prices confirmed 2026-12-08)",
       "cost_updated_at": null,
       "provider": "anthropic",
       "prices": {
         "input_usd_per_mtok": 0.1,
-        "output_usd_per_mtok": 0.5
+        "output_usd_per_mtok": 0.5,
+        "long_above_input_tokens": 100000,
+        "long_input_usd_per_mtok": 0.5,
+        "long_output_usd_per_mtok": 2.5
       }
     },
     {
@@ -64,7 +67,7 @@
       },
       "capability": 4,
       "cost": 0.6,
-      "cost_source": "estimate",
+      "cost_source": "estimate (prices confirmed 2026-12-08)",
       "cost_updated_at": null,
       "provider": "anthropic",
       "prices": {
@@ -95,7 +98,7 @@
       },
       "capability": 5,
       "cost": 1.2,
-      "cost_source": "estimate",
+      "cost_source": "estimate (prices confirmed 2026-12-08)",
       "cost_updated_at": null,
       "provider": "anthropic",
       "prices": {

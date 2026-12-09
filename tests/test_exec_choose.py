@@ -82,6 +82,31 @@ class ChooseTests(unittest.TestCase):
                  prior=[("claude-opus-5-5", "failed_round"), ("claude-opus-5-5", "failed_round")])
         self.assertEqual(choose_coder(b, 5).failure.kind, "give_up")
 
+    def test_interrupted_never_counts_toward_give_up(self):
+        o = "claude-opus-5-5"
+        b = bead(kind="fix", menu=[HAIKU, OPUS],
+                 prior=[(o, "interrupted"), (o, "interrupted"), (o, "failed_round")])
+        self.assertIsNone(choose_coder(b, 5).failure)
+
+    def test_interrupted_between_failed_rounds_is_ignored(self):
+        o = "claude-opus-5-5"
+        b = bead(kind="fix", menu=[HAIKU, OPUS],
+                 prior=[(o, "failed_round"), (o, "interrupted"), (o, "failed_round")])
+        self.assertEqual(choose_coder(b, 5).failure.kind, "give_up")
+
+    def test_trailing_interrupted_retries_same_model_without_climbing(self):
+        b = bead(kind="fix", menu=[HAIKU, SONNET, OPUS],
+                 prior=[("claude-haiku-5-5", "failed_round"), ("claude-sonnet-5-5", "interrupted")])
+        c = choose_coder(b, 3)
+        self.assertIsNone(c.failure)
+        self.assertEqual(c.entry.model, "claude-sonnet-5-5")
+
+    def test_give_up_ignores_earlier_done(self):
+        o = "claude-opus-5-5"
+        b = bead(kind="fix", menu=[HAIKU, OPUS],
+                 prior=[(o, "done"), (o, "failed_round"), (o, "failed_round")])
+        self.assertEqual(choose_coder(b, 5).failure.kind, "give_up")
+
     def test_fix_bead_on_top_after_one_failure_stays(self):
         b = bead(kind="fix", menu=[HAIKU, OPUS], prior=[("claude-opus-5-5", "failed_round")])
         c = choose_coder(b, 5)

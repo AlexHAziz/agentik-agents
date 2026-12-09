@@ -15,6 +15,10 @@ calls it directly. It does not run it as a command. Pool files live in `referenc
   rounded to 0.1. It also sets `cost_source` to
   `measured: median wall seconds per attempt (n=<k>)` and `cost_updated_at` to `now_iso`.
   Other rungs are unchanged.
+  For a cloud pool the cost is dollars, never seconds: it is the median of each attempt's
+  `usd` (the dollars the caller recorded as charged for it), attempts without `usd` are skipped,
+  tokens are kept for information but never priced, the median is rounded to 4 decimals, and
+  `cost_source` is `measured: median usd per attempt (n=<k>)`.
 - `inventory_report(pool, served, now_iso)` returns suggestions: `missing` for a pool model no
   machine serves, and `new_local_model` for a served model in no rung of a local pool.
 - `update_pool_file(path, new, guard)` asks `guard.check_pool_update` first. Only if it
