@@ -1,0 +1,37 @@
+{
+  "name": "local",
+  "unit": "machine-seconds-per-attempt",
+  "cloud": false,
+  "rungs": [
+    {
+      "id": "coder",
+      "model": "qwen3-coder",
+      "runtime": "opencode",
+      "effort": {"max_output_tokens": 4096},
+      "capability": 2,
+      "cost": 300,
+      "cost_source": "estimate",
+      "cost_updated_at": null
+    },
+    {
+      "id": "general",
+      "model": "qwen36-35b",
+      "runtime": "opencode",
+      "effort": {"max_output_tokens": 8192, "thinking": true},
+      "capability": 4,
+      "cost": 750,
+      "cost_source": "estimate",
+      "cost_updated_at": null
+    },
+    {
+      "id": "deep",
+      "model": "qwen38-flash-next-iq2xs",
+      "runtime": "opencode",
+      "effort": {"max_output_tokens": 8192, "thinking": true},
+      "capability": 5,
+      "cost": 3600,
+      "cost_source": "estimate",
+      "cost_updated_at": null
+    }
+  ]
+}
