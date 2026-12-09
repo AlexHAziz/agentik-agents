@@ -21,12 +21,12 @@ def measure_costs(pool: Pool, history: Sequence[OutcomeRecord], now_iso: str,
                   min_samples: int = 5, window: int = 20) -> Pool:
     """Re-cost each rung from the newest `window` non-infra attempts, if there are enough.
 
-    A local pool is costed in wall seconds. A cloud pool is costed in dollars from each attempt's
-    tokens and the rung's prices; attempts without tokens are skipped.
+    A local pool is costed in wall seconds. A cloud pool is costed in the dollars each attempt
+    was charged (`usd`); attempts without `usd` are skipped. Tokens are never priced here: a
+    summed token count cannot tell cache reads from fresh input.
 
     `history` is oldest first, as `records.outcomes` returns it.
     """
-    prices = {r.id: r.prices for r in pool.rungs}
     samples = {r.id: [] for r in pool.rungs}  # type: dict
     for o in history:
         if o.pool != pool.name:
@@ -36,13 +36,8 @@ def measure_costs(pool: Pool, history: Sequence[OutcomeRecord], now_iso: str,
                 continue
             if not pool.cloud:
                 samples[a.rung_id].append(a.wall_seconds)
-            elif (a.tokens_in is not None and a.tokens_out is not None
-                  and prices[a.rung_id]):
-                p = prices[a.rung_id]
-                pin, pout = p["input_usd_per_mtok"], p["output_usd_per_mtok"]
-                if a.tokens_in > p.get("long_above_input_tokens", float("inf")):
-                    pin, pout = p["long_input_usd_per_mtok"], p["long_output_usd_per_mtok"]
-                samples[a.rung_id].append((a.tokens_in * pin + a.tokens_out * pout) / 1e6)
+            elif a.usd is not None:
+                samples[a.rung_id].append(a.usd)
     rungs = []
     for r in pool.rungs:
         newest = samples[r.id][-window:] if window > 0 else []

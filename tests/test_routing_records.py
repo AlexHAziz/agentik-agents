@@ -94,6 +94,25 @@ class StoreTests(unittest.TestCase):
         R.write_outcome(self.db, a)
         self.assertEqual(R.outcomes(self.db), [a])
 
+    def test_usd_round_trip(self):
+        a = outcome(attempts=(R.AttemptRecord("coder", "accepted", 1.0, None, 10, 20, 0.0123),
+                              R.AttemptRecord("coder", "failed_round", 1.0, None)))
+        R.write_outcome(self.db, a)
+        self.assertEqual(R.outcomes(self.db), [a])
+        self.assertEqual(R.outcomes(self.db)[0].attempts[0].usd, 0.0123)
+        self.assertIsNone(R.outcomes(self.db)[0].attempts[1].usd)
+
+    def test_rows_written_before_usd_load_with_usd_none(self):
+        R.write_outcome(self.db, outcome())
+        con = sqlite3.connect(str(self.db))
+        with con:
+            con.execute("UPDATE routing_outcomes SET attempts = ?",
+                        ('[["coder", "accepted", 1.0, null, 10, 20], ["coder", "infra", 2.0, null]]',))
+        con.close()
+        got = R.outcomes(self.db)[0].attempts
+        self.assertEqual([a.usd for a in got], [None, None])
+        self.assertEqual((got[0].tokens_in, got[0].tokens_out), (10, 20))
+
     def test_since_filter(self):
         old = outcome("old", "2026-12-01T00:00:00Z")
         new = outcome("new", "2026-12-05T00:00:00Z")

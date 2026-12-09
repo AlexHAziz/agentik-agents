@@ -2,7 +2,8 @@
 
 Two tables, `routing_outcomes` and `routing_waves`, live in whatever SQLite file the caller
 passes (the factory's own per-project file) and are created if missing. Nothing else in that
-file is touched. Each call opens its own connection.
+file is touched. Each call opens its own connection. An attempt is stored as a JSON list in field
+order; rows written before a field existed are shorter and load with that field as None.
 """
 import json
 import sqlite3
@@ -25,6 +26,7 @@ class AttemptRecord:
     wave_id: Optional[str]
     tokens_in: Optional[int] = None
     tokens_out: Optional[int] = None
+    usd: Optional[float] = None  # dollars charged for the attempt, when the caller knows them
 
 
 @dataclass(frozen=True)
@@ -95,8 +97,8 @@ def _connect(db: Path) -> sqlite3.Connection:
 
 
 def write_outcome(db: Path, rec: OutcomeRecord) -> None:
-    attempts = [[a.rung_id, a.result, a.wall_seconds, a.wave_id, a.tokens_in, a.tokens_out]
-                for a in rec.attempts]
+    attempts = [[a.rung_id, a.result, a.wall_seconds, a.wave_id, a.tokens_in, a.tokens_out,
+                 a.usd] for a in rec.attempts]
     row = (rec.bead_id, rec.plan_digest, rec.pool, rec.task_class, rec.difficulty, rec.assessor,
            json.dumps(dict(rec.inputs)), json.dumps(attempts), json.dumps(list(rec.climb_choices)),
            rec.total_cost, rec.label, rec.passing_rung, rec.finished_at)

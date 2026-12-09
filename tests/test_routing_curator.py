@@ -50,34 +50,41 @@ def cloud_pool(cost=0.06):
     return Pool("hosted", "usd-per-attempt", True, (r,))
 
 
-class CloudMeasureTests(unittest.TestCase):
-    def test_cloud_pool_recosts_in_dollars(self):
-        pool = cloud_pool()
-        hist = [outcome([AttemptRecord("haiku", "accepted", 999.0, None, 100_000, 10_000)],
-                        pool="hosted") for _ in range(5)]
-        new = cur.measure_costs(pool, hist, "2026-12-08T00:00:00Z")
-        self.assertEqual(new.rung("haiku").cost, 0.15)  # 0.1 + 0.05, not 999 seconds
-        self.assertIn("usd per attempt", new.rung("haiku").cost_source)
+def cloud_att(usd, tokens_in=None, tokens_out=None, result="accepted"):
+    return AttemptRecord("haiku", result, 999.0, None, tokens_in, tokens_out, usd)
 
-    def test_cloud_attempts_without_tokens_are_skipped(self):
+
+class CloudMeasureTests(unittest.TestCase):
+    def test_cloud_pool_recosts_from_attempt_usd(self):
+        pool = cloud_pool()
+        hist = [outcome([cloud_att(u)], pool="hosted") for u in (0.1, 0.2, 0.15, 0.3, 0.12)]
+        new = cur.measure_costs(pool, hist, "2026-12-08T00:00:00Z")
+        self.assertEqual(new.rung("haiku").cost, 0.15)  # median dollars, not 999 seconds
+        self.assertEqual(new.rung("haiku").cost_source, "measured: median usd per attempt (n=5)")
+
+    def test_cloud_attempts_without_usd_are_skipped(self):
         pool = cloud_pool(cost=0.06)
-        hist = [outcome([AttemptRecord("haiku", "accepted", 10.0, None)], pool="hosted")
-                for _ in range(9)]
+        hist = [outcome([cloud_att(None, 100_000, 10_000)], pool="hosted") for _ in range(9)]
         self.assertEqual(cur.measure_costs(pool, hist, "t").rung("haiku").cost, 0.06)
 
+    def test_cloud_tokens_are_not_priced(self):
+        # Summed tokens would price at 0.15 per attempt (cache reads at the full input price);
+        # the recorded usd is what was charged.
+        pool = cloud_pool()
+        hist = [outcome([cloud_att(0.02, 100_000, 10_000)], pool="hosted") for _ in range(5)]
+        self.assertEqual(cur.measure_costs(pool, hist, "t").rung("haiku").cost, 0.02)
 
-class CloudLongPriceTests(unittest.TestCase):
-    def test_long_prompt_attempt_priced_at_long_prices(self):
-        r = replace(cloud_pool().rung("haiku"), prices=dict(
-            PRICES, long_above_input_tokens=100_000, long_input_usd_per_mtok=3.0,
-            long_output_usd_per_mtok=10.0))
-        pool = replace(cloud_pool(), rungs=(r,))
-        hist = [outcome([AttemptRecord("haiku", "accepted", 1.0, None, 200_000, 10_000)],
-                        pool="hosted") for _ in range(5)]
-        self.assertEqual(cur.measure_costs(pool, hist, "t").rung("haiku").cost, 0.7)  # .6 + .1
-        at_threshold = [outcome([AttemptRecord("haiku", "accepted", 1.0, None, 100_000, 10_000)],
-                                pool="hosted") for _ in range(5)]
-        self.assertEqual(cur.measure_costs(pool, at_threshold, "t").rung("haiku").cost, 0.15)
+    def test_cloud_window_keeps_newest_usd_samples(self):
+        pool = cloud_pool()
+        hist = [outcome([cloud_att(u)], pool="hosted")
+                for u in [9.0] * 3 + [0.01, 0.02, 0.03, 0.04, 0.05]]
+        new = cur.measure_costs(pool, hist, "t", min_samples=5, window=5)
+        self.assertEqual(new.rung("haiku").cost, 0.03)
+
+    def test_cloud_infra_attempts_excluded(self):
+        pool = cloud_pool(cost=0.06)
+        hist = [outcome([cloud_att(0.5, result="infra")], pool="hosted") for _ in range(9)]
+        self.assertEqual(cur.measure_costs(pool, hist, "t").rung("haiku").cost, 0.06)
 
 
 class MeasureTests(unittest.TestCase):
