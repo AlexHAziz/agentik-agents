@@ -105,18 +105,19 @@ Examples:
 
 | request | fields | response `data` |
 |---|---|---|
-| `machine_state` | none | `servers`: endpoint, loaded models, up; `hosts`: free memory, CPU and GPU load where the OS reports them |
+| `machine_state` | none | `servers`: endpoint, loaded models, up; `hosts`: host name, CPUs, 1-minute load, total and free memory, GPU |
 | `credentials` | `bead`, `attempt`, `need` (`model` or `git_push`) | for `model`, the broker URL and a token scoped to this bead, attempt and menu; for `git_push`, short-lived push access |
 | `budget` | `bead` | the month's remaining budget and the bead's remaining cap |
 
 ### machine_state data
 
     {"servers": [{"endpoint": "http://127.0.0.1:8010/v1", "loaded": ["qwen3-coder"], "up": true}],
-     "hosts": [{"free_memory_mb": 12000, "cpu_load": 0.4, "gpu_load": 0.1}]}
+     "hosts": [{"host": "studio", "cpus": 24, "load1": 0.4, "mem_total_bytes": 137438953472,
+                "mem_free_bytes": 12582912000, "gpu": null}]}
 
 A model counts as loaded when it is in `loaded` of the server whose `endpoint` equals the menu
-entry's `endpoint` and that server's `up` is true. `hosts` fields are present only where the OS
-reports them.
+entry's `endpoint` and that server's `up` is true. A `hosts` value the OS doesn't report is
+`null`. Agentik reads only `servers`; `hosts` is advisory.
 
 ### credentials data
 
