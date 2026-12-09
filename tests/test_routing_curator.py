@@ -66,6 +66,20 @@ class CloudMeasureTests(unittest.TestCase):
         self.assertEqual(cur.measure_costs(pool, hist, "t").rung("haiku").cost, 0.06)
 
 
+class CloudLongPriceTests(unittest.TestCase):
+    def test_long_prompt_attempt_priced_at_long_prices(self):
+        r = replace(cloud_pool().rung("haiku"), prices=dict(
+            PRICES, long_above_input_tokens=100_000, long_input_usd_per_mtok=3.0,
+            long_output_usd_per_mtok=10.0))
+        pool = replace(cloud_pool(), rungs=(r,))
+        hist = [outcome([AttemptRecord("haiku", "accepted", 1.0, None, 200_000, 10_000)],
+                        pool="hosted") for _ in range(5)]
+        self.assertEqual(cur.measure_costs(pool, hist, "t").rung("haiku").cost, 0.7)  # .6 + .1
+        at_threshold = [outcome([AttemptRecord("haiku", "accepted", 1.0, None, 100_000, 10_000)],
+                                pool="hosted") for _ in range(5)]
+        self.assertEqual(cur.measure_costs(pool, at_threshold, "t").rung("haiku").cost, 0.15)
+
+
 class MeasureTests(unittest.TestCase):
     def setUp(self):
         self.pool = load_pool(LOCAL)

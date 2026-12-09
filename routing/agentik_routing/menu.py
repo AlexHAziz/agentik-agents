@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional, Tuple
 
 from .guard import Guard
-from .pools import Pool, Rung
+from .pools import PRICE_KEYS, Pool, Rung
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,8 @@ class Menu:
 
 
 def _entry(r: Rung, endpoint: Optional[str]) -> MenuEntry:
-    prices = types.MappingProxyType(dict(r.prices)) if r.prices is not None else None
+    prices = (types.MappingProxyType({k: r.prices[k] for k in PRICE_KEYS})
+              if r.prices is not None else None)
     return MenuEntry(r.id, r.model, r.provider, r.runtime, types.MappingProxyType(dict(r.effort)),
                      r.capability, r.cost, prices, endpoint)
 

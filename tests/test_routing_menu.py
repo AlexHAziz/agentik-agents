@@ -60,6 +60,20 @@ class MenuTests(unittest.TestCase):
         self.assertEqual(dict(m.entries[1].prices),
                          {"input_usd_per_mtok": 2.0, "output_usd_per_mtok": 10.0})
 
+    def test_long_prices_stay_off_the_wire(self):
+        r = Rung("haiku", "claude-haiku-5-5", "opencode", {"max_output_tokens": 8192}, 3, 0.06,
+                 "estimate", None, "anthropic",
+                 {"input_usd_per_mtok": 0.1, "output_usd_per_mtok": 0.5,
+                  "long_above_input_tokens": 100000, "long_input_usd_per_mtok": 0.5,
+                  "long_output_usd_per_mtok": 2.5})
+        pool = Pool("hosted", "usd-per-attempt", True, (r,))
+        m = build_menu(pool, cloud_guard(("claude-haiku-5-5",)), 50, lambda x: None)
+        self.assertEqual(dict(m.entries[0].prices),
+                         {"input_usd_per_mtok": 0.1, "output_usd_per_mtok": 0.5})
+        from agentik_routing import protocol
+        wire = protocol._entry_to(m.entries[0])
+        self.assertEqual(protocol._entry_from(wire, "menu[0]"), m.entries[0])
+
     def test_cloud_menu_leaves_out_unapproved(self):
         m = build_menu(HOSTED_CLAUDE, cloud_guard(("claude-sonnet-5-5",)), 50, lambda r: None)
         self.assertEqual([e.rung_id for e in m.entries], ["sonnet"])

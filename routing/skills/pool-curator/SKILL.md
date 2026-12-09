@@ -17,7 +17,8 @@ calls it directly. It does not run it as a command. Pool files live in `referenc
   Other rungs are unchanged.
   For a cloud pool the cost is dollars, never seconds: each attempt with both `tokens_in` and
   `tokens_out` counts `(tokens_in x input_usd_per_mtok + tokens_out x output_usd_per_mtok) / 1e6`
-  at the rung's `prices`, attempts without tokens are skipped, the median is rounded to 4
+  at the rung's `prices` (the long prices when `tokens_in` exceeds `long_above_input_tokens`),
+  attempts without tokens are skipped, the median is rounded to 4
   decimals, and `cost_source` is `measured: median usd per attempt (n=<k>)`.
 - `inventory_report(pool, served, now_iso)` returns suggestions: `missing` for a pool model no
   machine serves, and `new_local_model` for a served model in no rung of a local pool.

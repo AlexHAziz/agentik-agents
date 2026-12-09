@@ -39,9 +39,10 @@ def measure_costs(pool: Pool, history: Sequence[OutcomeRecord], now_iso: str,
             elif (a.tokens_in is not None and a.tokens_out is not None
                   and prices[a.rung_id]):
                 p = prices[a.rung_id]
-                samples[a.rung_id].append(
-                    (a.tokens_in * p["input_usd_per_mtok"]
-                     + a.tokens_out * p["output_usd_per_mtok"]) / 1e6)
+                pin, pout = p["input_usd_per_mtok"], p["output_usd_per_mtok"]
+                if a.tokens_in > p.get("long_above_input_tokens", float("inf")):
+                    pin, pout = p["long_input_usd_per_mtok"], p["long_output_usd_per_mtok"]
+                samples[a.rung_id].append((a.tokens_in * pin + a.tokens_out * pout) / 1e6)
     rungs = []
     for r in pool.rungs:
         newest = samples[r.id][-window:] if window > 0 else []
